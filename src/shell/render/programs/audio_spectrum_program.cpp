@@ -233,8 +233,8 @@ void AudioSpectrumProgram::draw(
     // the rasterizer would otherwise stair-step the curved top.
     const float aa = 0.5F / crossPixelScale;
     const float sliceWidth = mainAxisLen / static_cast<float>(totalSlices);
-    // Taper the wave into the baseline at both ends instead of ending in a vertical cliff.
-    constexpr float kWaveEdgeFade = 0.18F;
+    // Keep the neon wave extending nearly edge-to-edge like quickshell's wave visualizer.
+    constexpr float kWaveEdgeFade = 0.04F;
     const auto edgeFade = [pointCount](float position) {
       const auto smooth = [](float e0, float e1, float x) {
         const float t = std::clamp((x - e0) / (e1 - e0), 0.0F, 1.0F);
@@ -249,7 +249,7 @@ void AudioSpectrumProgram::draw(
       return raw * edgeFade(position);
     };
 
-    const auto emitWaveLayer = [&](float offset, float scale, bool solidColor2) {
+    const auto emitWaveLayer = [&](float offset, float scale, bool echoLayer) {
       for (int s = 0; s < totalSlices; ++s) {
         const float pos0 = static_cast<float>(s) * static_cast<float>(pointCount) / static_cast<float>(totalSlices);
         const float pos1 = static_cast<float>(s + 1) * static_cast<float>(pointCount) / static_cast<float>(totalSlices);
@@ -261,35 +261,61 @@ void AudioSpectrumProgram::draw(
 
         const float t0 = pointCount <= 1 ? 0.0F : std::clamp(pos0 / static_cast<float>(pointCount - 1), 0.0F, 1.0F);
         const float t1 = pointCount <= 1 ? 0.0F : std::clamp(pos1 / static_cast<float>(pointCount - 1), 0.0F, 1.0F);
-        Color color0 = solidColor2 ? style.color2 : colorAt(style.color1, style.color2, t0);
-        Color color1 = solidColor2 ? style.color2 : colorAt(style.color1, style.color2, t1);
+        Color color0 = echoLayer ? style.color2 : colorAt(style.color1, style.color2, t0);
+        Color color1 = echoLayer ? style.color2 : colorAt(style.color1, style.color2, t1);
+        color0.a *= echoLayer ? 0.45F : 0.96F;
+        color1.a *= echoLayer ? 0.45F : 0.96F;
+
         Color fillTop0 = color0;
         Color fillTop1 = color1;
-        fillTop0.a *= solidColor2 ? 0.35F : 0.48F;
-        fillTop1.a *= solidColor2 ? 0.35F : 0.48F;
+        fillTop0.a *= echoLayer ? 0.14F : 0.24F;
+        fillTop1.a *= echoLayer ? 0.14F : 0.24F;
         Color fillBot0 = fillTop0;
         Color fillBot1 = fillTop1;
-        fillBot0.a *= 0.12F;
-        fillBot1.a *= 0.12F;
+        fillBot0.a *= 0.06F;
+        fillBot1.a *= 0.06F;
+
+        Color glow0 = color0;
+        Color glow1 = color1;
+        glow0.a *= echoLayer ? 0.20F : 0.42F;
+        glow1.a *= echoLayer ? 0.20F : 0.42F;
         Color fade0 = color0;
         fade0.a = 0.0F;
         Color fade1 = color1;
         fade1.a = 0.0F;
-        const float ridge = solidColor2 ? aa : std::max(aa, 2.0F / crossPixelScale);
+
+        const float ridge = echoLayer ? std::max(aa, 1.5F / crossPixelScale) : std::max(aa, 2.4F / crossPixelScale);
+        const float halo = echoLayer ? (3.5F / crossPixelScale) : (7.0F / crossPixelScale);
 
         if (horizontal) {
-          pushVertex(m_vertices, x0, topY0 - aa, fade0);
-          pushVertex(m_vertices, x1, topY1 - aa, fade1);
-          pushVertex(m_vertices, x0, topY0 + ridge, color0);
-          pushVertex(m_vertices, x0, topY0 + ridge, color0);
-          pushVertex(m_vertices, x1, topY1 - aa, fade1);
-          pushVertex(m_vertices, x1, topY1 + ridge, color1);
+          // Soft ethereal fill under the curve
           pushVertex(m_vertices, x0, topY0 + ridge, fillTop0);
           pushVertex(m_vertices, x0, bottomY, fillBot0);
           pushVertex(m_vertices, x1, topY1 + ridge, fillTop1);
           pushVertex(m_vertices, x0, bottomY, fillBot0);
           pushVertex(m_vertices, x1, bottomY, fillBot1);
           pushVertex(m_vertices, x1, topY1 + ridge, fillTop1);
+          // Upper neon bloom skirt
+          pushVertex(m_vertices, x0, topY0 - halo, fade0);
+          pushVertex(m_vertices, x1, topY1 - halo, fade1);
+          pushVertex(m_vertices, x0, topY0, glow0);
+          pushVertex(m_vertices, x0, topY0, glow0);
+          pushVertex(m_vertices, x1, topY1 - halo, fade1);
+          pushVertex(m_vertices, x1, topY1, glow1);
+          // Crisp neon core stroke
+          pushVertex(m_vertices, x0, topY0, color0);
+          pushVertex(m_vertices, x1, topY1, color1);
+          pushVertex(m_vertices, x0, topY0 + ridge, color0);
+          pushVertex(m_vertices, x0, topY0 + ridge, color0);
+          pushVertex(m_vertices, x1, topY1, color1);
+          pushVertex(m_vertices, x1, topY1 + ridge, color1);
+          // Lower neon bloom skirt
+          pushVertex(m_vertices, x0, topY0 + ridge, glow0);
+          pushVertex(m_vertices, x1, topY1 + ridge, glow1);
+          pushVertex(m_vertices, x0, topY0 + ridge + halo * 0.7F, fade0);
+          pushVertex(m_vertices, x0, topY0 + ridge + halo * 0.7F, fade0);
+          pushVertex(m_vertices, x1, topY1 + ridge, glow1);
+          pushVertex(m_vertices, x1, topY1 + ridge + halo * 0.7F, fade1);
         } else {
           pushVertex(m_vertices, topY0 - aa, x0, fade0);
           pushVertex(m_vertices, topY1 - aa, x1, fade1);
@@ -307,12 +333,11 @@ void AudioSpectrumProgram::draw(
       }
     };
 
-    // Secondary echo wave drawn in front of the main curve in the secondary color,
-    // phase-shifted and scaled down so its peaks layer over the main wave.
-    constexpr float kWaveSecondaryOffset = 0.3F;
-    constexpr float kWaveSecondaryScale = 0.55F;
-    emitWaveLayer(0.0F, 1.0F, false);
+    // Secondary echo ribbon layered behind main neon curve (matches VisualizerWidget lineEcho + lineGlow).
+    constexpr float kWaveSecondaryOffset = 0.28F;
+    constexpr float kWaveSecondaryScale = 0.68F;
     emitWaveLayer(static_cast<float>(pointCount) * kWaveSecondaryOffset, kWaveSecondaryScale, true);
+    emitWaveLayer(0.0F, 1.0F, false);
   } else {
     for (int i = 0; i < barCount; ++i) {
       const int baseIndex = style.mirrored ? (i < valueCount ? valueCount - 1 - i : i - valueCount) : i;

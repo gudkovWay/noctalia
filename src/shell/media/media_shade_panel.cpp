@@ -46,12 +46,15 @@ namespace {
   constexpr float kSeekWidth = 560.0F;
   constexpr float kVolumeWidth = 280.0F;
   constexpr float kTmusCardWidth = 760.0F;
-  constexpr float kTmusCardHeight = 560.0F;
+  constexpr float kTmusCardHeight = 680.0F;
   constexpr float kPollIntervalMs = 180.0F;
   constexpr float kSearchDebounceDelayMs = 350.0F;
   constexpr int kSpectrumBands = 48;
   constexpr int kCoverDecodeSize = 512;
-  constexpr std::size_t kMaxRenderedTmusRows = 250;
+  constexpr int kRowThumbDecodeSize = 96;
+  constexpr std::size_t kMaxWindowBefore = 24;
+  constexpr std::size_t kMaxWindowAfter = 56;
+  constexpr std::size_t kMaxRenderedTmusRows = 80;
 
   std::string joinArtistsJson(const nlohmann::json& artistsField) {
     if (artistsField.is_string()) {
@@ -534,7 +537,7 @@ void MediaShadePanel::create() {
 
   rootNode->addChild(std::move(nowPlaying));
 
-  // --- Centered TmusView overlay (MediaShade.qml lines 684-699: centered, ~760px wide, clean card) ---
+  // --- Centered TmusView overlay (matches TmusView.qml: frameless floating list over full blurred cover) ---
   auto tmusCenterHost = ui::column({
       .out = &m_tmusCenterHost,
       .align = FlexAlign::Center,
@@ -546,13 +549,9 @@ void MediaShadePanel::create() {
   auto tmusCard = ui::column({
       .out = &m_tmusCard,
       .align = FlexAlign::Stretch,
-      .gap = 10.0F * scale,
-      .paddingV = 18.0F * scale,
-      .paddingH = 22.0F * scale,
-      .fill = colorSpecFromRole(ColorRole::SurfaceContainer, 0.72F),
-      .radius = 20.0F * scale,
-      .border = colorSpecFromRole(ColorRole::OutlineVariant, 0.35F),
-      .borderWidth = 1.0F * scale,
+      .gap = 12.0F * scale,
+      .paddingV = 10.0F * scale,
+      .paddingH = 12.0F * scale,
       .width = kTmusCardWidth * scale,
       .height = kTmusCardHeight * scale,
   });
@@ -944,12 +943,19 @@ void MediaShadePanel::doLayout(Renderer& renderer, float width, float height) {
   if (m_tmusCenterHost != nullptr) {
     if (m_tmusCard != nullptr) {
       const float cardW = std::min(kTmusCardWidth * scale, std::max(360.0F, width - 64.0F * scale));
-      const float cardH = std::min(kTmusCardHeight * scale, std::max(320.0F, height - (kVisualizerHeight + 120.0F) * scale));
+      const float cardH = std::min(kTmusCardHeight * scale, std::max(360.0F, height - 110.0F * scale));
       m_tmusCard->setSize(cardW, cardH);
     }
+    refreshTmusThumbnails(renderer);
     m_tmusCenterHost->setPosition(0.0F, 0.0F);
-    m_tmusCenterHost->setSize(width, std::max(0.0F, height - kVisualizerHeight * 0.45F * scale));
+    m_tmusCenterHost->setSize(width, std::max(0.0F, height - 48.0F * scale));
     m_tmusCenterHost->layout(renderer);
+    for (const auto& entry : m_tmusThumbs) {
+      if (entry.row != nullptr && entry.hitArea != nullptr) {
+        entry.hitArea->setPosition(0.0F, 0.0F);
+        entry.hitArea->setSize(entry.row->width(), entry.row->height());
+      }
+    }
   }
 }
 
@@ -1326,22 +1332,36 @@ void MediaShadePanel::runTmusQueryAsync(std::vector<std::string> args, ViewMode 
                         queueIdx = doc["index"].get<int>();
                       }
                       if (doc.contains("tracks") && doc["tracks"].is_array()) {
+                        std::size_t idx = 0;
                         for (const auto& entry : doc["tracks"]) {
                           const auto& tr = (entry.is_object() && entry.contains("track")) ? entry["track"] : entry;
+                          std::string art = tr.value("art_url", "");
+                          if (art.empty()) {
+                            art = tr.value("art", "");
+                          }
                           rows.push_back(TmusRow{
+                              .originalIndex = idx++,
                               .id = extractTmusId(tr),
                               .title = tr.value("title", ""),
                               .subtitle = joinArtistsJson(tr.contains("artists") ? tr["artists"] : nlohmann::json{}),
+                              .artUrl = std::move(art),
                               .isPlaylist = false,
                           });
                         }
                       }
                     } else if (targetMode == ViewMode::Library && doc.is_array()) {
+                      std::size_t idx = 0;
                       for (const auto& entry : doc) {
+                        std::string art = entry.value("art_url", "");
+                        if (art.empty()) {
+                          art = entry.value("art", "");
+                        }
                         rows.push_back(TmusRow{
+                            .originalIndex = idx++,
                             .id = extractTmusId(entry),
                             .title = entry.value("title", "Playlist"),
                             .subtitle = "Playlist",
+                            .artUrl = std::move(art),
                             .isPlaylist = true,
                         });
                       }
@@ -1350,12 +1370,19 @@ void MediaShadePanel::runTmusQueryAsync(std::vector<std::string> args, ViewMode 
                           ? doc
                           : (doc.is_object() && doc.contains("tracks") && doc["tracks"].is_array() ? doc["tracks"]
                                                                                                    : nlohmann::json::array());
+                      std::size_t idx = 0;
                       for (const auto& entry : arr) {
                         const auto& tr = (entry.is_object() && entry.contains("track")) ? entry["track"] : entry;
+                        std::string art = tr.value("art_url", "");
+                        if (art.empty()) {
+                          art = tr.value("art", "");
+                        }
                         rows.push_back(TmusRow{
+                            .originalIndex = idx++,
                             .id = extractTmusId(tr),
                             .title = tr.value("title", ""),
                             .subtitle = joinArtistsJson(tr.contains("artists") ? tr["artists"] : nlohmann::json{}),
+                            .artUrl = std::move(art),
                             .isPlaylist = false,
                         });
                       }
@@ -1414,49 +1441,194 @@ void MediaShadePanel::rebuildTmusRows() {
   while (!content->children().empty()) {
     (void)content->removeChild(content->children().back().get());
   }
+  m_visibleTmusRows.clear();
+  m_tmusThumbs.clear();
 
-  const std::size_t count = std::min(m_tmusRows.size(), kMaxRenderedTmusRows);
-  for (std::size_t i = 0; i < count; ++i) {
-    const auto& item = m_tmusRows[i];
-    const bool isPlayingRow = (m_viewMode == ViewMode::Queue && static_cast<int>(i) == m_tmusQueueIndex);
+  // Window around currently playing queue index so huge 1200+ queues render instantaneously with covers
+  std::size_t winStart = 0;
+  std::size_t winEnd = std::min(m_tmusRows.size(), kMaxRenderedTmusRows);
+  if (m_viewMode == ViewMode::Queue && m_tmusQueueIndex >= 0
+      && static_cast<std::size_t>(m_tmusQueueIndex) < m_tmusRows.size()) {
+    const auto qIdx = static_cast<std::size_t>(m_tmusQueueIndex);
+    winStart = qIdx > kMaxWindowBefore ? qIdx - kMaxWindowBefore : 0;
+    winEnd = std::min(m_tmusRows.size(), qIdx + kMaxWindowAfter);
+  }
 
-    std::string prefix = isPlayingRow ? "▶  " : std::format("{:>3}.  ", i + 1);
-    std::string label = prefix + item.title;
-    if (!item.subtitle.empty()) {
-      label += "  ·  " + item.subtitle;
+  std::size_t playingVisiblePos = 0;
+  for (std::size_t rawIdx = winStart; rawIdx < winEnd; ++rawIdx) {
+    const auto& item = m_tmusRows[rawIdx];
+    const std::size_t localIdx = m_visibleTmusRows.size();
+    m_visibleTmusRows.push_back(item);
+
+    const bool isPlayingRow = (m_viewMode == ViewMode::Queue && static_cast<int>(item.originalIndex) == m_tmusQueueIndex);
+    if (isPlayingRow) {
+      playingVisiblePos = localIdx;
     }
 
-    content->addChild(
-        ui::button({
-            .text = label,
-            .fontSize = 14.0F * scale,
-            .contentAlign = ButtonContentAlign::Start,
-            .variant = isPlayingRow ? ButtonVariant::Primary : ButtonVariant::Ghost,
-            .minHeight = 44.0F * scale,
-            .paddingV = 8.0F * scale,
-            .paddingH = 14.0F * scale,
-            .radius = 10.0F * scale,
-            .onClick = [this, i] { activateTmusRow(i); },
-            .configure = [](Button& b) {
-              b.setFillWidth(true);
-              b.setTabStop(false);
+    // 2-line rich row matching TmusView.qml: number/eq + 40x40 rounded cover + Title / Artist (fits 7+ rows)
+    auto rowHost = ui::row({
+        .align = FlexAlign::Center,
+        .gap = 12.0F * scale,
+        .paddingV = 5.0F * scale,
+        .paddingH = 12.0F * scale,
+        .fill = isPlayingRow ? std::optional<ColorSpec>(colorSpecFromRole(ColorRole::Primary, 0.16F)) : std::nullopt,
+        .radius = 10.0F * scale,
+        .minHeight = 50.0F * scale,
+    });
+    rowHost->setFillWidth(true);
+
+    Flex* rowPtr = rowHost.get();
+
+    // Click & hover target layered over the row
+    InputArea* clickArea = nullptr;
+    rowHost->addChild(
+        ui::inputArea({
+            .out = &clickArea,
+            .cursorShape = 9,
+            .zIndex = 10,
+            .participatesInLayout = false,
+            .onEnter =
+                [rowPtr, isPlayingRow](const InputArea::PointerData&) {
+                  if (!isPlayingRow) {
+                    rowPtr->setFill(colorSpecFromRole(ColorRole::OnSurface, 0.08F));
+                  }
+                },
+            .onLeave =
+                [rowPtr, isPlayingRow] {
+                  if (!isPlayingRow) {
+                    rowPtr->clearFill();
+                  }
+                },
+            .onClick = [this, localIdx](const InputArea::PointerData&) { activateTmusRow(localIdx); },
+        })
+    );
+
+    // Left track number or playing EQ glyph
+    if (isPlayingRow) {
+      rowHost->addChild(
+          ui::glyph({
+              .glyph = "activity",
+              .glyphSize = 22.0F * scale,
+              .color = colorSpecFromRole(ColorRole::Primary),
+              .width = 40.0F * scale,
+          })
+      );
+    } else {
+      rowHost->addChild(
+          ui::label({
+              .text = std::to_string(item.originalIndex + 1),
+              .fontSize = 15.0F * scale,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .width = 40.0F * scale,
+              .textAlign = TextAlign::End,
+          })
+      );
+    }
+
+    // 40x40 rounded square track cover thumbnail
+    Image* thumbImg = nullptr;
+    auto thumbBox = ui::column({
+        .align = FlexAlign::Center,
+        .justify = FlexJustify::Center,
+        .fill = colorSpecFromRole(ColorRole::SurfaceContainer, 0.65F),
+        .radius = 7.0F * scale,
+        .width = 40.0F * scale,
+        .height = 40.0F * scale,
+    });
+    thumbBox->addChild(
+        ui::image({
+            .out = &thumbImg,
+            .fit = ImageFit::Cover,
+            .radius = 7.0F * scale,
+            .width = 40.0F * scale,
+            .height = 40.0F * scale,
+            .configure = [](Image& img) {
+              img.setAsyncReadyCallback([] { PanelManager::instance().requestLayout(); });
             },
         })
     );
+    rowHost->addChild(std::move(thumbBox));
+
+    m_tmusThumbs.push_back(TmusRowThumb{
+        .row = rowPtr,
+        .hitArea = clickArea,
+        .image = thumbImg,
+        .artUrl = item.artUrl,
+        .loadedPath = {},
+    });
+
+    // Two-line Title + Artist column
+    auto textCol = ui::column({
+        .align = FlexAlign::Stretch,
+        .justify = FlexJustify::Center,
+        .gap = 1.0F * scale,
+        .flexGrow = 1.0F,
+    });
+    textCol->addChild(
+        ui::label({
+            .text = item.title,
+            .fontSize = 15.5F * scale,
+            .fontWeight = isPlayingRow ? FontWeight::Bold : FontWeight::Medium,
+            .color = colorSpecFromRole(isPlayingRow ? ColorRole::Primary : ColorRole::OnSurface),
+            .maxLines = 1,
+        })
+    );
+    if (!item.subtitle.empty()) {
+      textCol->addChild(
+          ui::label({
+              .text = item.subtitle,
+              .fontSize = 12.5F * scale,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .maxLines = 1,
+          })
+      );
+    }
+    rowHost->addChild(std::move(textCol));
+
+    content->addChild(std::move(rowHost));
   }
 
   m_tmusScroll->requestScrollToOffset(
-      m_viewMode == ViewMode::Queue && m_tmusQueueIndex > 4
-          ? static_cast<float>(m_tmusQueueIndex - 4) * (48.0F * scale)
+      m_viewMode == ViewMode::Queue && playingVisiblePos > 3
+          ? static_cast<float>(playingVisiblePos - 3) * (54.0F * scale)
           : 0.0F
   );
 }
 
-void MediaShadePanel::activateTmusRow(std::size_t index) {
-  if (index >= m_tmusRows.size()) {
+void MediaShadePanel::refreshTmusThumbnails(Renderer& renderer) {
+  if (m_tmusThumbs.empty()) {
     return;
   }
-  const auto& item = m_tmusRows[index];
+  const std::weak_ptr<void> alive = m_aliveGuard;
+  for (auto& thumb : m_tmusThumbs) {
+    if (thumb.image == nullptr || thumb.artUrl.empty() || !thumb.loadedPath.empty()) {
+      continue;
+    }
+    const std::string localPath = mpris::resolveArtworkSource(
+        m_httpClient, m_pendingThumbDownloads, thumb.artUrl,
+        [alive] {
+          if (alive.expired()) {
+            return;
+          }
+          PanelManager::instance().requestLayout();
+        },
+        alive
+    );
+    if (!localPath.empty()) {
+      thumb.loadedPath = localPath;
+      (void)thumb.image->setSourceFile(
+          renderer, localPath,
+          ImageSourceOptions{.targetSize = kRowThumbDecodeSize, .mipmap = true, .centerSquareCrop = true}
+      );
+    }
+  }
+}
+
+void MediaShadePanel::activateTmusRow(std::size_t rowIdx) {
+  if (rowIdx >= m_visibleTmusRows.size()) {
+    return;
+  }
+  const auto& item = m_visibleTmusRows[rowIdx];
   const std::string bin = resolveTmusPath();
 
   if (m_viewMode == ViewMode::Library && item.isPlaylist) {
@@ -1467,8 +1639,8 @@ void MediaShadePanel::activateTmusRow(std::size_t index) {
   }
 
   if (m_viewMode == ViewMode::Queue) {
-    m_tmusQueueIndex = static_cast<int>(index);
-    (void)process::runAsync(std::vector<std::string>{bin, "queue-goto", std::to_string(index)});
+    m_tmusQueueIndex = static_cast<int>(item.originalIndex);
+    (void)process::runAsync(std::vector<std::string>{bin, "queue-goto", std::to_string(item.originalIndex)});
     rebuildTmusRows();
     return;
   }
@@ -1482,17 +1654,17 @@ void MediaShadePanel::activateTmusRow(std::size_t index) {
     std::string ids;
     int startIdx = -1;
     int validCount = 0;
-    for (std::size_t i = 0; i < m_tmusRows.size(); ++i) {
-      if (m_tmusRows[i].id.empty()) {
+    for (std::size_t i = 0; i < m_visibleTmusRows.size(); ++i) {
+      if (m_visibleTmusRows[i].id.empty()) {
         continue;
       }
-      if (i == index) {
+      if (i == rowIdx) {
         startIdx = validCount;
       }
       if (!ids.empty()) {
         ids += ",";
       }
-      ids += m_tmusRows[i].id;
+      ids += m_visibleTmusRows[i].id;
       ++validCount;
     }
     if (!ids.empty()) {

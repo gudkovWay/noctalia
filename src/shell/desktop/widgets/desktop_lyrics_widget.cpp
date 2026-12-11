@@ -5,6 +5,7 @@
 #include "render/scene/node.h"
 #include "system/process.h"
 #include "ui/builders.h"
+#include "ui/controls/flex.h"
 #include "ui/palette.h"
 #include "ui/style.h"
 
@@ -13,14 +14,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <sstream>
 
 namespace {
 
   constexpr float kDefaultWidth = 620.0F;
-  constexpr float kShadowAlpha = 0.65F;
-  constexpr float kShadowOffset = 1.8F;
+  constexpr float kShadowAlpha = 0.90F;
+  constexpr float kShadowOffset = 2.0F;
   constexpr float kLineGap = 6.0F;
-  constexpr float kPollIntervalPlayingMs = 120.0F;
+  constexpr float kPollIntervalPlayingMs = 60.0F;
   constexpr float kPollIntervalIdleMs = 750.0F;
 
   std::string resolveLyricsHelperPath() {
@@ -59,16 +61,14 @@ void DesktopLyricsWidget::create() {
   });
   rootNode->addChild(std::move(prevLabel));
 
-  auto currentLabel = ui::label({
-      .out = &m_currentLabel,
-      .text = "",
-      .fontSize = m_fontSize * 1.15F * contentScale(),
-      .fontWeight = FontWeight::Bold,
-      .color = m_color,
-      .maxLines = 2,
-      .textAlign = TextAlign::Center,
+  auto wordRow = ui::row({
+      .out = &m_wordRow,
+      .align = FlexAlign::Center,
+      .justify = FlexJustify::Center,
+      .wrap = true,
+      .gap = m_fontSize * 0.34F * contentScale(),
   });
-  rootNode->addChild(std::move(currentLabel));
+  rootNode->addChild(std::move(wordRow));
 
   auto nextLabel = ui::label({
       .out = &m_nextLabel,
@@ -194,12 +194,49 @@ void DesktopLyricsWidget::onFontFamilyChanged(const std::string& family, Rendere
   if (m_prevLabel != nullptr) {
     m_prevLabel->setFontFamily(family);
   }
-  if (m_currentLabel != nullptr) {
-    m_currentLabel->setFontFamily(family);
+  for (Label* word : m_wordLabels) {
+    if (word != nullptr) {
+      word->setFontFamily(family);
+    }
   }
   if (m_nextLabel != nullptr) {
     m_nextLabel->setFontFamily(family);
   }
+}
+
+void DesktopLyricsWidget::rebuildActiveWords(const std::string& lineText) {
+  if (m_wordRow == nullptr || lineText == m_wordsBuiltForText) {
+    return;
+  }
+  m_wordsBuiltForText = lineText;
+  m_wordLabels.clear();
+  while (!m_wordRow->children().empty()) {
+    (void)m_wordRow->removeChild(m_wordRow->children().back().get());
+  }
+  if (lineText.empty()) {
+    m_wordRow->setVisible(false);
+    return;
+  }
+  std::istringstream iss(lineText);
+  std::string word;
+  const float scale = contentScale();
+  while (iss >> word) {
+    Label* lbl = nullptr;
+    m_wordRow->addChild(
+        ui::label({
+            .out = &lbl,
+            .text = word,
+            .fontSize = m_fontSize * 1.25F * scale,
+            .fontWeight = FontWeight::Bold,
+            .color = m_color,
+            .maxLines = 1,
+        })
+    );
+    if (lbl != nullptr) {
+      m_wordLabels.push_back(lbl);
+    }
+  }
+  m_wordRow->setVisible(!m_wordLabels.empty());
 }
 
 void DesktopLyricsWidget::startLyricsFetch(
@@ -304,6 +341,7 @@ void DesktopLyricsWidget::syncTrackAndPosition() {
   }
 
   int nextIdx = -1;
+  int nextWordIdx = -1;
   if (!m_lines.empty()) {
     for (std::size_t i = 0; i < m_lines.size(); ++i) {
       if (m_lines[i].timeSec <= posSec + 0.15) {
@@ -312,12 +350,36 @@ void DesktopLyricsWidget::syncTrackAndPosition() {
         break;
       }
     }
+    if (nextIdx >= 0 && static_cast<std::size_t>(nextIdx) < m_lines.size()) {
+      const auto& line = m_lines[static_cast<std::size_t>(nextIdx)];
+      // Count words & spread timings across line duration (matches LyricsWidget.qml lines 36-39)
+      std::istringstream iss(line.text);
+      int wordCount = 0;
+      std::string tok;
+      while (iss >> tok) {
+        ++wordCount;
+      }
+      if (wordCount > 0) {
+        const double nextTime = (static_cast<std::size_t>(nextIdx + 1) < m_lines.size())
+            ? m_lines[static_cast<std::size_t>(nextIdx + 1)].timeSec
+            : line.timeSec + static_cast<double>(wordCount) * 0.42;
+        const double step = std::min(0.60, std::max(0.12, (nextTime - line.timeSec) / static_cast<double>(wordCount)));
+        const double elapsed = std::max(0.0, posSec - line.timeSec);
+        nextWordIdx = std::clamp(static_cast<int>(elapsed / step), 0, wordCount - 1);
+      }
+    }
   }
 
-  if (nextIdx != m_activeIndex || wasPlaying != m_playing) {
+  if (nextIdx != m_activeIndex || nextWordIdx != m_activeWordIndex || wasPlaying != m_playing) {
+    const bool lineChanged = (nextIdx != m_activeIndex);
     m_activeIndex = nextIdx;
+    m_activeWordIndex = nextWordIdx;
     applyVisuals();
-    requestLayout();
+    if (lineChanged) {
+      requestLayout();
+    } else {
+      requestRedraw();
+    }
   }
   if (m_playing) {
     requestFrameTick();
@@ -325,7 +387,7 @@ void DesktopLyricsWidget::syncTrackAndPosition() {
 }
 
 void DesktopLyricsWidget::applyVisuals() {
-  if (m_prevLabel == nullptr || m_currentLabel == nullptr || m_nextLabel == nullptr) {
+  if (m_prevLabel == nullptr || m_wordRow == nullptr || m_nextLabel == nullptr) {
     return;
   }
 
@@ -335,7 +397,7 @@ void DesktopLyricsWidget::applyVisuals() {
 
   if (m_editorPreview && m_lines.empty()) {
     prevText = "Previous lyric line";
-    currText = "Synced lyrics widget";
+    currText = "Synced karaoke lyrics widget";
     nextText = "Next lyric line";
   } else if (!m_lines.empty() && (!m_hideWhenPaused || m_playing)) {
     const int idx = std::max(0, m_activeIndex);
@@ -350,31 +412,50 @@ void DesktopLyricsWidget::applyVisuals() {
     }
   }
 
+  rebuildActiveWords(currText);
+
   const float playAlpha = (m_playing || m_editorPreview) ? 1.0F : 0.45F;
-  ColorSpec activeCol = m_color;
-  activeCol.alpha *= playAlpha;
   ColorSpec prevCol = m_secondaryColor;
-  prevCol.alpha *= 0.38F * playAlpha;
+  prevCol.alpha *= 0.36F * playAlpha;
   ColorSpec nextCol = m_secondaryColor;
-  nextCol.alpha *= 0.44F * playAlpha;
+  nextCol.alpha *= 0.40F * playAlpha;
 
   m_prevLabel->setText(prevText);
   m_prevLabel->setVisible(!prevText.empty());
   m_prevLabel->setColor(prevCol);
-
-  m_currentLabel->setText(currText);
-  m_currentLabel->setVisible(!currText.empty());
-  m_currentLabel->setColor(activeCol);
 
   m_nextLabel->setText(nextText);
   m_nextLabel->setVisible(!nextText.empty());
   m_nextLabel->setColor(nextCol);
 
   const float offset = kShadowOffset * contentScale();
-  const ColorSpec sh = colorSpecFromRole(ColorRole::Shadow, kShadowAlpha * playAlpha);
-  for (Label* lbl : {m_prevLabel, m_currentLabel, m_nextLabel}) {
+  const ColorSpec darkHalo = colorSpecFromRole(ColorRole::Shadow, kShadowAlpha * playAlpha);
+  const ColorSpec accentGlow = colorSpecFromRole(ColorRole::Primary, 0.98F * playAlpha);
+  ColorSpec sungWord = m_color;
+  sungWord.alpha *= 0.56F * playAlpha;
+  ColorSpec upcomingWord = m_color;
+  upcomingWord.alpha *= 0.34F * playAlpha;
+
+  const int activeWord = m_editorPreview ? 1 : m_activeWordIndex;
+  for (std::size_t i = 0; i < m_wordLabels.size(); ++i) {
+    Label* w = m_wordLabels[i];
+    if (w == nullptr) {
+      continue;
+    }
+    const bool isSpot = (static_cast<int>(i) == activeWord);
+    const bool isPast = (static_cast<int>(i) < activeWord);
+    w->setColor(isSpot ? accentGlow : (isPast ? sungWord : upcomingWord));
+    w->setFontWeight(isSpot ? FontWeight::Bold : FontWeight::Medium);
     if (m_shadow) {
-      lbl->setShadow(sh, offset, offset);
+      w->setShadow(darkHalo, isSpot ? 0.0F : offset, isSpot ? offset : offset);
+    } else {
+      w->clearShadow();
+    }
+  }
+
+  for (Label* lbl : {m_prevLabel, m_nextLabel}) {
+    if (m_shadow) {
+      lbl->setShadow(darkHalo, offset, offset);
     } else {
       lbl->clearShadow();
     }
@@ -382,7 +463,7 @@ void DesktopLyricsWidget::applyVisuals() {
 }
 
 void DesktopLyricsWidget::doLayout(Renderer& renderer) {
-  if (root() == nullptr || m_prevLabel == nullptr || m_currentLabel == nullptr || m_nextLabel == nullptr) {
+  if (root() == nullptr || m_prevLabel == nullptr || m_wordRow == nullptr || m_nextLabel == nullptr) {
     return;
   }
 
@@ -392,24 +473,46 @@ void DesktopLyricsWidget::doLayout(Renderer& renderer) {
 
   m_prevLabel->setFontSize(m_fontSize * 0.78F * scale);
   m_prevLabel->setMaxWidth(maxWidth);
-  m_currentLabel->setFontSize(m_fontSize * 1.15F * scale);
-  m_currentLabel->setMaxWidth(maxWidth);
   m_nextLabel->setFontSize(m_fontSize * 0.78F * scale);
   m_nextLabel->setMaxWidth(maxWidth);
+  m_wordRow->setGap(m_fontSize * 0.34F * scale);
+  for (Label* w : m_wordLabels) {
+    if (w != nullptr) {
+      w->setFontSize(m_fontSize * 1.25F * scale);
+    }
+  }
 
   float y = 0.0F;
   float maxW = 0.0F;
-  for (Label* lbl : {m_prevLabel, m_currentLabel, m_nextLabel}) {
-    if (!lbl->visible()) {
-      continue;
-    }
-    lbl->measure(renderer);
-    const float lw = lbl->width();
-    const float lh = lbl->height();
-    lbl->setPosition((maxWidth - lw) * 0.5F, y);
-    maxW = std::max(maxW, lw);
-    y += lh + gap;
+
+  if (m_prevLabel->visible()) {
+    m_prevLabel->measure(renderer);
+    m_prevLabel->setPosition((maxWidth - m_prevLabel->width()) * 0.5F, y);
+    maxW = std::max(maxW, m_prevLabel->width());
+    y += m_prevLabel->height() + gap;
   }
+
+  if (m_wordRow->visible()) {
+    m_wordRow->setSize(maxWidth, m_fontSize * 3.0F * scale);
+    m_wordRow->layout(renderer);
+    float rowH = 0.0F;
+    for (const auto& ch : m_wordRow->children()) {
+      rowH = std::max(rowH, ch->y() + ch->height());
+    }
+    rowH = std::max(rowH, m_fontSize * 1.5F * scale);
+    m_wordRow->setPosition(0.0F, y);
+    m_wordRow->setSize(maxWidth, rowH);
+    maxW = std::max(maxW, maxWidth);
+    y += rowH + gap;
+  }
+
+  if (m_nextLabel->visible()) {
+    m_nextLabel->measure(renderer);
+    m_nextLabel->setPosition((maxWidth - m_nextLabel->width()) * 0.5F, y);
+    maxW = std::max(maxW, m_nextLabel->width());
+    y += m_nextLabel->height() + gap;
+  }
+
   if (y > gap) {
     y -= gap;
   }

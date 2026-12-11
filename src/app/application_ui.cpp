@@ -41,8 +41,10 @@
 #include "shell/panel/plugin_panel.h"
 #include "shell/polkit/polkit_panel.h"
 #include "shell/session/session_ipc.h"
+#include "shell/media/media_popout_panel.h"
 #include "shell/media/media_shade_panel.h"
 #include "shell/session/session_panel.h"
+#include "shell/wallpaper/panel/wallpaper_strip_panel.h"
 #include "shell/setup_wizard/setup_wizard_panel.h"
 #include "shell/test/test_panel.h"
 #include "shell/tooltip/tooltip_manager.h"
@@ -648,6 +650,20 @@ void Application::initPanelManagerAndPanels() {
       std::make_unique<MediaShadePanel>(
           m_mprisService.get(), &m_httpClient, m_pipewireSpectrum.get(), &m_configService
       )
+  );
+  m_panelManager.registerPanel(
+      "media-popout",
+      std::make_unique<MediaPopoutPanel>(
+          m_mprisService.get(), &m_httpClient, m_pipewireSpectrum.get(), &m_configService
+      )
+  );
+  m_panelManager.registerPanel(
+      "wallpaper-strip",
+      std::make_unique<WallpaperStripPanel>(&m_wayland, &m_configService, [this] {
+        if (!m_desktopWidgetsController.isEditing()) {
+          m_desktopWidgetsController.toggleEdit();
+        }
+      })
   );
   m_panelManager.registerPanel("test", std::make_unique<TestPanel>());
   auto controlCenterPanel = std::make_unique<ControlCenterPanel>(ControlCenterServices{

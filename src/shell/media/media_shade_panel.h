@@ -68,10 +68,20 @@ private:
   };
 
   struct TmusRow {
+    std::size_t originalIndex = 0;
     std::string id;
     std::string title;
     std::string subtitle;
+    std::string artUrl;
     bool isPlaylist = false;
+  };
+
+  struct TmusRowThumb {
+    Flex* row = nullptr;
+    InputArea* hitArea = nullptr;
+    Image* image = nullptr;
+    std::string artUrl;
+    std::string loadedPath;
   };
 
   struct AsyncState {
@@ -103,7 +113,8 @@ private:
   void fetchTmusSearch(const std::string& query);
   void runTmusQueryAsync(std::vector<std::string> args, ViewMode targetMode);
   void rebuildTmusRows();
-  void activateTmusRow(std::size_t index);
+  void refreshTmusThumbnails(Renderer& renderer);
+  void activateTmusRow(std::size_t rowIdx);
 
   void commitSeekSeconds(double seconds);
   void applyVolume(double volume);
@@ -180,6 +191,9 @@ private:
   // Tmus state
   ViewMode m_viewMode = ViewMode::NowPlaying;
   std::vector<TmusRow> m_tmusRows;
+  std::vector<TmusRow> m_visibleTmusRows;
+  std::vector<TmusRowThumb> m_tmusThumbs;
+  std::unordered_set<std::string> m_pendingThumbDownloads;
   int m_tmusQueueIndex = -1;
   std::string m_playlistId;
   std::string m_playlistTitle;

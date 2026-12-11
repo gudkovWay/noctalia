@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+class Flex;
 class Label;
 class MprisService;
 
@@ -55,6 +56,7 @@ private:
   void onFontFamilyChanged(const std::string& family, Renderer& renderer) override;
   void syncTrackAndPosition();
   void startLyricsFetch(const std::string& artist, const std::string& title, const std::string& album, double durationSec);
+  void rebuildActiveWords(const std::string& lineText);
   void applyVisuals();
 
   MprisService* m_mpris = nullptr;
@@ -66,7 +68,9 @@ private:
   bool m_editorPreview = false;
 
   Label* m_prevLabel = nullptr;
-  Label* m_currentLabel = nullptr;
+  Flex* m_wordRow = nullptr;
+  std::vector<Label*> m_wordLabels;
+  std::string m_wordsBuiltForText;
   Label* m_nextLabel = nullptr;
 
   std::shared_ptr<SharedFetchState> m_fetchState = std::make_shared<SharedFetchState>();
@@ -77,4 +81,5 @@ private:
   std::chrono::steady_clock::time_point m_positionSampleAt{};
   float m_pollAccumMs = 0.0F;
   int m_activeIndex = -1;
+  int m_activeWordIndex = -1;
 };
