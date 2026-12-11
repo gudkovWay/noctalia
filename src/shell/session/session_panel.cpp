@@ -86,18 +86,20 @@ PanelPlacement SessionPanel::panelPlacement() const noexcept {
 float SessionPanel::preferredWidth() const {
   const std::size_t n = visibleColumnCount();
   const float gap = Style::spaceMd;
-  const float w = kButtonMinWidth * static_cast<float>(n)
-      + gap * static_cast<float>(n > 1 ? n - 1 : 0)
-      + Style::panelPadding * 2.0F;
+  // Round entries are one circle wide, not one labelled tile wide.
+  const float cell = gridEnabled() ? kRoundButtonSize + 2.0F * Style::spaceSm : kButtonMinWidth;
+  const float w =
+      cell * static_cast<float>(n) + gap * static_cast<float>(n > 1 ? n - 1 : 0) + Style::panelPadding * 2.0F;
   return scaled(w);
 }
 
 float SessionPanel::preferredHeight() const {
   const std::size_t rows = visibleRowCount();
   const float gap = Style::spaceMd;
-  const float h = kActionButtonMinHeight * static_cast<float>(rows)
-      + gap * static_cast<float>(rows > 1 ? rows - 1 : 0)
-      + Style::panelPadding * 2.0F;
+  const float cell =
+      gridEnabled() ? kRoundButtonSize + kRoundLabelGap + kRoundLabelHeight : kActionButtonMinHeight;
+  const float h =
+      cell * static_cast<float>(rows) + gap * static_cast<float>(rows > 1 ? rows - 1 : 0) + Style::panelPadding * 2.0F;
   return std::ceil(scaled(h));
 }
 
@@ -139,8 +141,10 @@ void SessionPanel::create() {
   rootLayout->setRowGap(Style::spaceMd * scale);
   rootLayout->setStretchItems(true);
   rootLayout->setUniformCellSize(true);
-  rootLayout->setMinCellWidth(kButtonMinWidth * scale);
-  rootLayout->setMinCellHeight(kActionButtonMinHeight * scale);
+  const bool round = gridEnabled();
+  rootLayout->setMinCellWidth((round ? kRoundButtonSize : kButtonMinWidth) * scale);
+  rootLayout->setMinCellHeight((round ? kRoundButtonSize + kRoundLabelGap + kRoundLabelHeight
+                                      : kActionButtonMinHeight) * scale);
   m_rootLayout = rootLayout.get();
 
   m_visibleButtons.clear();
@@ -155,6 +159,12 @@ void SessionPanel::create() {
       m_entryShortcutBadges.emplace_back(keyChordDisplayLabel(*cfg.shortcut));
     } else {
       m_entryShortcutBadges.emplace_back();
+    }
+    if (round) {
+      if (auto entry = createRoundEntry(cfg, i, scale)) {
+        rootLayout->addChild(std::move(entry));
+      }
+      continue;
     }
     if (Button* b = createActionButton(cfg, i, scale); b != nullptr) {
       ActionCountdownOverlay overlay{};
@@ -213,6 +223,68 @@ Button* SessionPanel::createActionButton(const SessionPanelActionConfig& cfg, st
           },
   });
   return button.release();
+}
+
+std::unique_ptr<Node> SessionPanel::createRoundEntry(
+    const SessionPanelActionConfig& cfg, std::size_t index, float scale
+) {
+  const std::string labelText =
+      cfg.label.has_value() && !cfg.label->empty() ? *cfg.label : i18n::tr(session_action::labelKey(cfg.action));
+  const std::string glyph =
+      cfg.glyph.has_value() && !cfg.glyph->empty() ? *cfg.glyph : session_action::defaultGlyph(cfg.action);
+  const float size = kRoundButtonSize * scale;
+
+  auto circle = ui::button({
+      .glyph = glyph,
+      .glyphSize = 34.0F * scale,
+      .contentAlign = ButtonContentAlign::Center,
+      .variant = buttonVariantFor(cfg.variant),
+      .surfaceOpacity = panelCardOpacity(),
+      .tooltip = labelText,
+      .minWidth = size,
+      .minHeight = size,
+      .maxWidth = size,
+      .maxHeight = size,
+      .paddingV = 0.0F,
+      .paddingH = 0.0F,
+      .gap = 0.0F,
+      .radius = size * 0.5F,
+      .styleRadius = size * 0.5F,
+      .styleRadiusScale = 1.0F,
+      .flexGrow = 0.0F,
+      .onClick = [this, index] { armEntry(index); },
+      .configure =
+          [](Button& control) {
+            control.setDirection(FlexDirection::Vertical);
+            control.setAlign(FlexAlign::Center);
+            control.setJustify(FlexJustify::Center);
+            control.setFillHeight(false);
+            control.setTabStop(false);
+          },
+  });
+  Button* button = circle.get();
+  ActionCountdownOverlay overlay{};
+  attachCountdownOverlay(*button, overlay, scale);
+  m_visibleButtons.push_back(button);
+  m_countdownOverlays.push_back(overlay);
+
+  auto caption = ui::label({
+      .text = labelText,
+      .fontSize = 11.0F * scale,
+      .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+      .maxLines = 2,
+      .textAlign = TextAlign::Center,
+  });
+
+  auto entry = ui::column({
+      .align = FlexAlign::Center,
+      .justify = FlexJustify::Center,
+      .gap = kRoundLabelGap * scale,
+      .flexGrow = 1.0F,
+  });
+  entry->addChild(std::move(circle));
+  entry->addChild(std::move(caption));
+  return entry;
 }
 
 void SessionPanel::attachCountdownOverlay(Button& button, ActionCountdownOverlay& overlay, float scale) {

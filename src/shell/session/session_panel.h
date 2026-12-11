@@ -5,11 +5,13 @@
 #include "ui/style.h"
 
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 class Box;
+class Node;
 class Button;
 class Flex;
 class GridView;
@@ -51,6 +53,11 @@ private:
 
   static constexpr float kActionButtonMinHeight = 112.0F;
   static constexpr float kButtonMinWidth = 152.0F;
+  // Grid mode draws round buttons (quickshell-dots' power menu): one circle per
+  // action with its label underneath, instead of a labelled tile.
+  static constexpr float kRoundButtonSize = 96.0F;
+  static constexpr float kRoundLabelGap = 10.0F;
+  static constexpr float kRoundLabelHeight = 30.0F;
   static constexpr std::size_t kMaxColumns = 5;
 
   void doLayout(Renderer& renderer, float width, float height) override;
@@ -68,6 +75,9 @@ private:
   void syncCountdownOverlayColors(std::size_t index);
   std::vector<SessionPanelActionConfig> effectiveActions() const;
   Button* createActionButton(const SessionPanelActionConfig& cfg, std::size_t index, float scale);
+  [[nodiscard]] std::unique_ptr<Node> createRoundEntry(
+      const SessionPanelActionConfig& cfg, std::size_t index, float scale
+  );
   std::size_t entryCountForLayout() const;
   bool gridEnabled() const;
   std::size_t visibleColumnCount() const;
