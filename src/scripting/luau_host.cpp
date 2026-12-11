@@ -237,6 +237,37 @@ namespace {
     }
   }
 
+  // Host-side value conversion runs on the worker thread but is not the script's own
+  // work: a callback is metered for the Luau it executes, not for the size of the value
+  // it moves through noctalia.json or noctalia.state. Time spent converting is charged
+  // back to the running call's deadline. The credit is bounded per call so a script that
+  // converts the same payload in a loop is still stopped by its budget.
+  constexpr std::chrono::milliseconds kMaxHostCpuCreditPerCall{2000};
+
+  class HostWorkScope {
+  public:
+    explicit HostWorkScope(LuauHost* host) : m_host(host), m_start(threadCpuTime()) {
+      if (m_host != nullptr) {
+        m_host->enterHostWork();
+      }
+    }
+
+    ~HostWorkScope() {
+      if (m_host != nullptr) {
+        m_host->leaveHostWork(threadCpuTime() - m_start);
+      }
+    }
+
+    HostWorkScope(const HostWorkScope&) = delete;
+    HostWorkScope& operator=(const HostWorkScope&) = delete;
+    HostWorkScope(HostWorkScope&&) = delete;
+    HostWorkScope& operator=(HostWorkScope&&) = delete;
+
+  private:
+    LuauHost* m_host;
+    std::chrono::nanoseconds m_start;
+  };
+
   void setTableInteger(lua_State* L, const char* key, int value) {
     lua_pushinteger(L, value);
     lua_setfield(L, -2, key);
@@ -1950,6 +1981,7 @@ namespace {
     if (host == nullptr) {
       return 0;
     }
+    const HostWorkScope hostWork(host);
     const nlohmann::json value = lua_gettop(L) >= 2 ? luaToJson(L, 2) : nlohmann::json(nullptr);
     host->stateSet(std::string(key, keyLen), value.dump());
     return 0;
@@ -1968,6 +2000,7 @@ namespace {
       lua_pushnil(L);
       return 1;
     }
+    const HostWorkScope hostWork(host);
     try {
       jsonToLua(L, nlohmann::json::parse(*json));
     } catch (const nlohmann::json::exception&) {
@@ -2431,7 +2464,9 @@ namespace {
   int luau_json_decode(lua_State* L) {
     size_t len = 0;
     const char* str = luaL_checklstring(L, 1, &len);
-    const BudgetCrossingScope budgetScope(hostForState(L), "json.decode", {});
+    auto* host = hostForState(L);
+    const BudgetCrossingScope budgetScope(host, "json.decode", {});
+    const HostWorkScope hostWork(host);
     try {
       jsonToLua(L, nlohmann::json::parse(str, str + len));
       return 1;
@@ -2443,9 +2478,11 @@ namespace {
   }
 
   int luau_json_encode(lua_State* L) {
+    auto* host = hostForState(L);
+    const BudgetCrossingScope budgetScope(host, "json.encode", {});
+    const HostWorkScope hostWork(host);
     const nlohmann::json value = lua_gettop(L) >= 1 ? luaToJson(L, 1) : nlohmann::json(nullptr);
     const bool pretty = lua_toboolean(L, 2) != 0;
-    const BudgetCrossingScope budgetScope(hostForState(L), "json.encode", {});
     try {
       const std::string out = value.dump(pretty ? 2 : -1);
       lua_pushlstring(L, out.data(), out.size());
@@ -3597,7 +3634,31 @@ bool LuauHost::callAsyncProcessMatchCallback(int callbackRef, bool matched, std:
   return callWithBudget("process match callback", 1, 0, budget);
 }
 
-bool LuauHost::budgetDeadlineCrossed() const noexcept { return m_budgetActive && threadCpuTime() > m_callCpuDeadline; }
+bool LuauHost::budgetDeadlineCrossed() const noexcept {
+  return m_budgetActive && m_hostWorkDepth == 0 && threadCpuTime() > m_callCpuDeadline;
+}
+
+void LuauHost::enterHostWork() { ++m_hostWorkDepth; }
+
+void LuauHost::leaveHostWork(std::chrono::nanoseconds spent) {
+  if (m_hostWorkDepth > 0) {
+    --m_hostWorkDepth;
+  }
+  creditHostCpu(spent);
+}
+
+void LuauHost::creditHostCpu(std::chrono::nanoseconds spent) {
+  if (!m_budgetActive || spent <= std::chrono::nanoseconds::zero()) {
+    return;
+  }
+  const std::chrono::nanoseconds left = kMaxHostCpuCreditPerCall - m_callCpuCredited;
+  if (left <= std::chrono::nanoseconds::zero()) {
+    return;
+  }
+  const std::chrono::nanoseconds credit = std::min(spent, left);
+  m_callCpuCredited += credit;
+  m_callCpuDeadline += credit;
+}
 
 void LuauHost::recordBudgetCrossing(std::string_view binding, std::string_view detail) {
   if (!m_budgetCrossedIn.empty()) {
@@ -3614,7 +3675,10 @@ void LuauHost::recordBudgetCrossing(std::string_view binding, std::string_view d
 }
 
 void LuauHost::interruptIfBudgetExceeded(lua_State* L) {
-  if (!m_budgetActive) {
+  // The interrupt is also raised from the GC, so a host conversion that allocates a
+  // large value would otherwise be killed mid-conversion. Host work suspends it and
+  // charges its CPU back when it returns.
+  if (!m_budgetActive || m_hostWorkDepth > 0) {
     return;
   }
   if (threadCpuTime() <= m_callCpuDeadline) {
@@ -4007,6 +4071,8 @@ std::optional<std::string> LuauHost::scriptFocusedOutputName() const {
 void LuauHost::beginBudget(std::string_view name, std::chrono::milliseconds budget) {
   m_currentCallName = std::string(name);
   m_callCpuDeadline = threadCpuTime() + std::max(budget, std::chrono::milliseconds(1));
+  m_callCpuCredited = std::chrono::nanoseconds::zero();
+  m_hostWorkDepth = 0;
   m_lastCallTimedOut = false;
   m_budgetCrossedIn.clear();
   m_budgetActive = true;

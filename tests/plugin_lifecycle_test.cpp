@@ -507,6 +507,65 @@ int main() {
   }
 
   {
+    // Host-side value conversion is not the script's CPU. A callback that moves a
+    // multi-megabyte value through noctalia.json used to be charged its decode time
+    // against the plain 25 ms call budget, so a plugin with a large payload was
+    // reported as unresponsive and auto-disabled even though its own Luau was trivial.
+    std::string payload = R"({"entries":{)";
+    constexpr int kEntries = 60000;
+    for (int index = 0; index < kEntries; ++index) {
+      if (index > 0) {
+        payload += ',';
+      }
+      payload += "\"k"
+          + std::to_string(index)
+          + "\":{\"name\":\"item-"
+          + std::to_string(index)
+          + "\",\"size\":"
+          + std::to_string(index % 997)
+          + ",\"flag\":false}";
+    }
+    payload += "}}";
+
+    std::string stored;
+    stored.reserve(payload.size() + 16);
+    stored += '"';
+    for (const char c : payload) {
+      if (c == '"' || c == '\\') {
+        stored += '\\';
+      }
+      stored += c;
+    }
+    stored += '"';
+
+    scripting::ScriptRuntime runtime("test/state-payload:service", {}, api, {});
+    bool timedOut = false;
+    const auto subscription =
+        runtime.subscribe([&](const scripting::ScriptResult& result) { timedOut = timedOut || result.timedOut; });
+    runtime.start(
+        "=state-payload",
+        "noctalia.state.watch('payload/value', function(value)\n"
+        "  local decoded = noctalia.json.decode(value)\n"
+        "  local count = 0\n"
+        "  for _ in pairs(decoded.entries) do count += 1 end\n"
+        "  noctalia.state.set('payload_count', count)\n"
+        "end)\n"
+        "noctalia.state.set('payload_watching', true)\n",
+        {}
+    );
+    TEST_CHECK(waitForState("test/state-payload", "payload_watching"));
+    scripting::PluginStateStore::instance().set("test/state-payload", "payload/value", stored);
+    TEST_CHECK(drainUntil([&] {
+      return scripting::PluginStateStore::instance().get("test/state-payload", "payload_count").has_value();
+    }));
+    TEST_CHECK(
+        scripting::PluginStateStore::instance().get("test/state-payload", "payload_count") == std::to_string(kEntries)
+    );
+    TEST_CHECK(!timedOut);
+    runtime.unsubscribe(subscription);
+  }
+
+  {
     FileWatcher watcher;
     scripting::PluginScriptWatcher scriptWatcher;
     int reloads = 0;

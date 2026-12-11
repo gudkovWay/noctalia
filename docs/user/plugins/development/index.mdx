@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-A plugin is a directory with a static `plugin.toml` manifest and one or more [Luau](https://luau.org) entry scripts. Each entry runs in its own isolated Luau VM, off the UI thread, with per-call time budgets - a slow or crashing script never stalls the shell. Plugins are trusted code: installing one is equivalent to running a user-owned script.
+A plugin is a directory with a static `plugin.toml` manifest and one or more [Luau](https://luau.org) entry scripts. Each entry runs in its own isolated Luau VM, off the UI thread, with per-call time budgets - a slow or crashing script never stalls the shell. The budget meters the plugin's own Luau: moving a value through `noctalia.json` or `noctalia.state` is host work over that value, so a callback that decodes or publishes a large payload is charged for its script, not for the payload size. Plugins are trusted code: installing one is equivalent to running a user-owned script.
 
 ```
 my-plugin/

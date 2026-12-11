@@ -216,6 +216,15 @@ public:
   // means the Luau code itself ran long.
   bool budgetDeadlineCrossed() const noexcept;
   void recordBudgetCrossing(std::string_view binding, std::string_view detail);
+  // Host-side value conversion (JSON <-> Lua, state copies) is not the script's own
+  // work: a callback is metered for the Luau it runs, not for the payload it moves.
+  // While it runs, budget checks are suspended -- the interrupt is also raised from the
+  // GC, which a large allocation would otherwise hit mid-conversion -- and when it
+  // returns the CPU it spent is charged back to the deadline. The charge is bounded per
+  // call, so a script that converts in a loop still ends at the budget.
+  void enterHostWork();
+  void leaveHostWork(std::chrono::nanoseconds spent);
+  void creditHostCpu(std::chrono::nanoseconds spent);
   void scriptLog(std::string message);
   // Request the runtime tick rate (how often update() fires). A runtime concern, so
   // it lives on noctalia.* and works for every entry type, including headless services.
@@ -362,6 +371,10 @@ private:
   UmbrielActionResultHandler m_umbrielActionResultHandler;
   std::size_t m_memUsed = 0; // bytes tracked by allocate(); guarded by the worker-thread serialization
   std::chrono::nanoseconds m_callCpuDeadline{};
+  // Host-conversion CPU already charged back to the current call's deadline.
+  std::chrono::nanoseconds m_callCpuCredited{};
+  // Nesting depth of host-side conversion inside the current call; > 0 suspends checks.
+  int m_hostWorkDepth = 0;
   std::string m_currentCallName;
   // Binding the CPU deadline was crossed inside, if any; cleared by beginBudget().
   std::string m_budgetCrossedIn;
