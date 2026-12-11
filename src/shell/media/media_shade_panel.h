@@ -7,12 +7,14 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
 
 class AudioVisualizer;
+class Box;
 class Button;
 class ConfigService;
 class Flex;
@@ -39,15 +41,16 @@ public:
   bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool repeat) override;
   bool isContextActive(std::string_view context) const override;
 
-  float preferredWidth() const override { return scaled(680.0F); }
-  float preferredHeight() const override { return scaled(540.0F); }
-  bool hasDecoration() const override { return true; }
+  float preferredWidth() const override { return scaled(1920.0F); }
+  float preferredHeight() const override { return scaled(1080.0F); }
+  bool fillsWidth() const noexcept override { return true; }
+  bool fillsHeight() const noexcept override { return true; }
+  bool hasDecoration() const override { return false; }
+  LayerShellLayer layer() const override { return LayerShellLayer::Overlay; }
   LayerShellKeyboard keyboardMode() const override { return LayerShellKeyboard::Exclusive; }
-  PanelPlacement panelPlacement() const noexcept override { return PanelPlacement::Attached; }
-  std::string_view preferredAttachedBarPosition() const noexcept override { return "top"; }
-  std::string panelScreenPosition() const override { return "top"; }
-  bool inheritsBarBackgroundOpacity() const noexcept override { return false; }
-  float attachedBackgroundOpacityOverride() const noexcept override { return 0.96F; }
+  PanelPlacement panelPlacement() const noexcept override { return PanelPlacement::Floating; }
+  std::string panelScreenPosition() const override { return "center"; }
+  std::optional<float> detachedBackgroundOpacityOverride() const noexcept override { return 0.0F; }
   InputArea* takePendingFocusArea() override;
 
 private:
@@ -105,6 +108,7 @@ private:
   void commitSeekSeconds(double seconds);
   void applyVolume(double volume);
 
+  static std::string upgradeArtUrl(std::string_view url);
   static std::string resolveTmusPath();
   static std::string resolveLyricsHelperPath();
   static std::string formatDuration(double seconds);
@@ -118,12 +122,15 @@ private:
   std::shared_ptr<AsyncState> m_async = std::make_shared<AsyncState>();
 
   // Scene nodes
+  Box* m_shadeBg = nullptr;
+  InputArea* m_dismissArea = nullptr;
   Image* m_backdropArt = nullptr;
   AudioVisualizer* m_visualizer = nullptr;
 
   Flex* m_nowPlayingView = nullptr;
   Flex* m_trackContent = nullptr;
   Flex* m_emptyState = nullptr;
+  Box* m_coverGlow = nullptr;
   Image* m_coverArt = nullptr;
   Label* m_titleLabel = nullptr;
   Label* m_artistLabel = nullptr;
@@ -140,7 +147,8 @@ private:
   Slider* m_volumeSlider = nullptr;
   Label* m_volumeLabel = nullptr;
 
-  Flex* m_tmusView = nullptr;
+  Flex* m_tmusCenterHost = nullptr;
+  Flex* m_tmusCard = nullptr;
   Button* m_tmusModeButton = nullptr;
   Input* m_searchInput = nullptr;
   Label* m_tmusCountLabel = nullptr;

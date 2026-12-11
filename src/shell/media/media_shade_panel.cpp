@@ -2,6 +2,7 @@
 
 #include "config/config_service.h"
 #include "core/deferred_call.h"
+#include "core/input/key_modifiers.h"
 #include "dbus/mpris/mpris_art.h"
 #include "dbus/mpris/mpris_service.h"
 #include "net/http_client.h"
@@ -13,6 +14,7 @@
 #include "shell/visuals/audio_visualizer.h"
 #include "system/process.h"
 #include "ui/builders.h"
+#include "ui/controls/box.h"
 #include "ui/controls/button.h"
 #include "ui/controls/flex.h"
 #include "ui/controls/image.h"
@@ -22,7 +24,6 @@
 #include "ui/controls/slider.h"
 #include "ui/palette.h"
 #include "ui/style.h"
-#include "core/input/key_modifiers.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,18 +35,22 @@
 
 namespace {
 
-  constexpr float kBackdropBlurRadius = 36.0F;
-  constexpr float kCoverSize = 216.0F;
-  constexpr float kCoverRadius = 22.0F;
-  constexpr float kVisualizerHeight = 112.0F;
-  constexpr float kVisualizerOpacity = 0.36F;
-  constexpr float kSeekWidth = 480.0F;
-  constexpr float kVolumeWidth = 220.0F;
-  constexpr float kPollIntervalMs = 200.0F;
+  // Proportions matched directly to quickshell-dots DropShade.qml + MediaShade.qml + TmusView.qml
+  // targetSize = 0 decodes backdrop at native cover size (~500x500), so blurRadius 18 computes in <4ms
+  // and upscales smoothly across the full screen (equivalent to ~100px blur at 4K).
+  constexpr float kBackdropBlurRadius = 18.0F;
+  constexpr float kCoverSize = 340.0F;
+  constexpr float kCoverRadius = 28.0F;
+  constexpr float kVisualizerHeight = 148.0F;
+  constexpr float kVisualizerOpacity = 0.35F;
+  constexpr float kSeekWidth = 560.0F;
+  constexpr float kVolumeWidth = 280.0F;
+  constexpr float kTmusCardWidth = 760.0F;
+  constexpr float kTmusCardHeight = 560.0F;
+  constexpr float kPollIntervalMs = 180.0F;
   constexpr float kSearchDebounceDelayMs = 350.0F;
   constexpr int kSpectrumBands = 48;
-  constexpr int kCoverDecodeSize = 384;
-  constexpr int kBackdropDecodeSize = 160;
+  constexpr int kCoverDecodeSize = 512;
   constexpr std::size_t kMaxRenderedTmusRows = 250;
 
   std::string joinArtistsJson(const nlohmann::json& artistsField) {
@@ -108,10 +113,6 @@ namespace {
     return "volume-high";
   }
 
-  ButtonVariant toggleVariant(bool active) {
-    return active ? ButtonVariant::Primary : ButtonVariant::Ghost;
-  }
-
 } // namespace
 
 MediaShadePanel::MediaShadePanel(
@@ -124,6 +125,18 @@ MediaShadePanel::~MediaShadePanel() {
   std::scoped_lock lock(m_async->mutex);
   ++m_async->lyricsGeneration;
   ++m_async->tmusGeneration;
+}
+
+std::string MediaShadePanel::upgradeArtUrl(std::string_view url) {
+  std::string s(url);
+  // Upgrade SoundCloud 100x100 "-large.jpg" artwork to crisp 500x500 "-t500x500.jpg"
+  if (s.contains("sndcdn.com/")) {
+    const auto pos = s.rfind("-large.");
+    if (pos != std::string::npos) {
+      s.replace(pos, 7, "-t500x500.");
+    }
+  }
+  return s;
 }
 
 std::string MediaShadePanel::resolveTmusPath() {
@@ -163,52 +176,85 @@ void MediaShadePanel::create() {
   const float scale = contentScale();
   auto rootNode = ui::node({});
 
-  // Full-bleed blurred album art backdrop (matches MediaShade.qml)
-  auto backdrop = ui::image({
-      .out = &m_backdropArt,
-      .fit = ImageFit::Cover,
-      .styleRadius = Style::radiusLg,
-      .styleRadiusScale = scale,
-      .visible = false,
-      .configure = [](Image& img) {
-        img.setZIndex(0);
-        img.setAsyncReadyCallback([] { PanelManager::instance().requestLayout(); });
-      },
-  });
-  rootNode->addChild(std::move(backdrop));
+  // Full-screen DropShade dark backdrop (Theme.bg @ 0.88)
+  rootNode->addChild(
+      ui::box({
+          .out = &m_shadeBg,
+          .fill = colorSpecFromRole(ColorRole::Surface, 0.90F),
+          .radius = 0.0F,
+          .configure = [](Box& b) { b.setZIndex(0); },
+      })
+  );
 
-  // Bottom-edge audio wave visualizer
+  // Full-screen blurred album art over the whole shade (MediaShade.qml lines 161-190)
+  rootNode->addChild(
+      ui::image({
+          .out = &m_backdropArt,
+          .fit = ImageFit::Cover,
+          .radius = 0.0F,
+          .visible = false,
+          .configure = [](Image& img) {
+            img.setZIndex(1);
+            img.setAsyncReadyCallback([] { PanelManager::instance().requestLayout(); });
+          },
+      })
+  );
+
+  // Click on empty shade backdrop dismisses panel (like DropShade.qml)
+  rootNode->addChild(
+      ui::inputArea({
+          .out = &m_dismissArea,
+          .zIndex = 2,
+          .onClick =
+              [this](const InputArea::PointerData&) {
+                if (m_viewMode != ViewMode::NowPlaying) {
+                  switchViewMode(ViewMode::NowPlaying, false);
+                } else {
+                  PanelManager::instance().closePanel();
+                }
+              },
+      })
+  );
+
+  // Bottom-edge full-width audio bar visualizer (MediaShade.qml lines 193-215)
   auto visualizer = std::make_unique<AudioVisualizer>();
-  visualizer->setWave(true);
-  visualizer->setMirrored(true);
+  visualizer->setWave(false);
+  visualizer->setMirrored(false);
   visualizer->setCentered(false);
   visualizer->setOpacity(kVisualizerOpacity);
-  visualizer->setGradient(colorSpecFromRole(ColorRole::Primary), colorSpecFromRole(ColorRole::Secondary));
-  visualizer->setZIndex(1);
+  visualizer->setGradient(colorSpecFromRole(ColorRole::Primary), colorSpecFromRole(ColorRole::Primary));
+  visualizer->setZIndex(3);
   visualizer->setVisible(false);
   m_visualizer = visualizer.get();
   rootNode->addChild(std::move(visualizer));
 
-  // --- Now Playing view ---
+  // --- Centered Now Playing view ---
   auto nowPlaying = ui::column({
       .out = &m_nowPlayingView,
       .align = FlexAlign::Center,
       .justify = FlexJustify::Center,
       .gap = 0.0F,
-      .paddingV = Style::spaceLg * scale,
-      .paddingH = Style::spaceLg * 1.5F * scale,
-      .configure = [](Flex& flex) { flex.setZIndex(2); },
+      .configure = [](Flex& flex) { flex.setZIndex(4); },
   });
 
   auto trackContent = ui::column({
       .out = &m_trackContent,
       .align = FlexAlign::Center,
       .justify = FlexJustify::Center,
-      .gap = Style::spaceSm * scale,
+      .gap = 10.0F * scale,
   });
 
-  // Rounded album art
-  trackContent->addChild(
+  // Cover art with soft subtle halo frame (340x340, radius 28)
+  auto coverWrap = ui::column({
+      .align = FlexAlign::Center,
+      .justify = FlexJustify::Center,
+      .padding = 3.0F * scale,
+      .fill = colorSpecFromRole(ColorRole::SurfaceContainer, 0.30F),
+      .radius = (kCoverRadius + 3.0F) * scale,
+      .border = colorSpecFromRole(ColorRole::Primary, 0.28F),
+      .borderWidth = 1.5F * scale,
+  });
+  coverWrap->addChild(
       ui::image({
           .out = &m_coverArt,
           .fit = ImageFit::Cover,
@@ -220,16 +266,17 @@ void MediaShadePanel::create() {
           },
       })
   );
+  trackContent->addChild(std::move(coverWrap));
 
-  // Title + artist
+  // Title (34px Bold) + Artist (18px)
   trackContent->addChild(
       ui::label({
           .out = &m_titleLabel,
           .text = "",
-          .fontSize = 24.0F * scale,
+          .fontSize = 34.0F * scale,
           .fontWeight = FontWeight::Bold,
           .color = colorSpecFromRole(ColorRole::OnSurface),
-          .width = 580.0F * scale,
+          .width = 760.0F * scale,
           .maxLines = 1,
           .textAlign = TextAlign::Center,
       })
@@ -239,33 +286,33 @@ void MediaShadePanel::create() {
       ui::label({
           .out = &m_artistLabel,
           .text = "",
-          .fontSize = 15.0F * scale,
+          .fontSize = 18.0F * scale,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          .width = 580.0F * scale,
+          .width = 760.0F * scale,
           .maxLines = 1,
           .textAlign = TextAlign::Center,
       })
   );
 
-  // Synced lyric line
+  // Synced lyric line (20px accent, MediaShade.qml lines 341-365)
   trackContent->addChild(
       ui::label({
           .out = &m_lyricLabel,
           .text = "",
-          .fontSize = 17.0F * scale,
+          .fontSize = 20.0F * scale,
           .fontWeight = FontWeight::Medium,
           .color = colorSpecFromRole(ColorRole::Primary),
-          .width = 580.0F * scale,
-          .height = 26.0F * scale,
+          .width = 760.0F * scale,
+          .height = 42.0F * scale,
           .maxLines = 1,
           .textAlign = TextAlign::Center,
       })
   );
 
-  // Seek bar + time row
+  // Seek bar (560px) + time row
   auto seekCol = ui::column({
       .align = FlexAlign::Stretch,
-      .gap = 2.0F * scale,
+      .gap = 4.0F * scale,
       .width = kSeekWidth * scale,
   });
 
@@ -305,20 +352,20 @@ void MediaShadePanel::create() {
           ui::label({
               .out = &m_elapsedLabel,
               .text = "0:00",
-              .fontSize = 12.0F * scale,
+              .fontSize = 13.0F * scale,
               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
           }),
           ui::label({
               .out = &m_durationLabel,
               .text = "0:00",
-              .fontSize = 12.0F * scale,
+              .fontSize = 13.0F * scale,
               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
           })
       )
   );
   trackContent->addChild(std::move(seekCol));
 
-  // Round transport controls (matching MediaShade.qml)
+  // Round transport buttons: 56 / 76 / 104 / 76 / 56 with spacing 28 (MediaShade.qml lines 469-525)
   auto makeRoundBtn = [scale](
                           Button** out, std::string_view glyph, float diameter, float glyphSize, ButtonVariant variant,
                           std::function<void()> onClick
@@ -351,10 +398,11 @@ void MediaShadePanel::create() {
   auto transportRow = ui::row({
       .align = FlexAlign::Center,
       .justify = FlexJustify::Center,
-      .gap = 20.0F * scale,
+      .gap = 28.0F * scale,
+      .paddingV = 12.0F * scale,
   });
 
-  transportRow->addChild(makeRoundBtn(&m_repeatButton, "repeat", 44.0F, 20.0F, ButtonVariant::Ghost, [this] {
+  transportRow->addChild(makeRoundBtn(&m_repeatButton, "repeat", 56.0F, 24.0F, ButtonVariant::Secondary, [this] {
     if (m_mpris == nullptr) {
       return;
     }
@@ -364,50 +412,51 @@ void MediaShadePanel::create() {
     PanelManager::instance().refresh();
   }));
 
-  transportRow->addChild(makeRoundBtn(&m_prevButton, "media-prev", 54.0F, 26.0F, ButtonVariant::Secondary, [this] {
+  transportRow->addChild(makeRoundBtn(&m_prevButton, "media-prev", 76.0F, 34.0F, ButtonVariant::Secondary, [this] {
     if (m_mpris != nullptr) {
       m_mpris->previousActive();
       PanelManager::instance().refresh();
     }
   }));
 
-  transportRow->addChild(makeRoundBtn(&m_playPauseButton, "media-play", 70.0F, 34.0F, ButtonVariant::Primary, [this] {
+  transportRow->addChild(makeRoundBtn(&m_playPauseButton, "media-play", 104.0F, 48.0F, ButtonVariant::Primary, [this] {
     if (m_mpris != nullptr) {
       m_mpris->playPauseActive();
       PanelManager::instance().refresh();
     }
   }));
 
-  transportRow->addChild(makeRoundBtn(&m_nextButton, "media-next", 54.0F, 26.0F, ButtonVariant::Secondary, [this] {
+  transportRow->addChild(makeRoundBtn(&m_nextButton, "media-next", 76.0F, 34.0F, ButtonVariant::Secondary, [this] {
     if (m_mpris != nullptr) {
       m_mpris->nextActive();
       PanelManager::instance().refresh();
     }
   }));
 
-  transportRow->addChild(makeRoundBtn(&m_queueButton, "playlist", 44.0F, 20.0F, ButtonVariant::Ghost, [this] {
+  transportRow->addChild(makeRoundBtn(&m_queueButton, "playlist", 56.0F, 24.0F, ButtonVariant::Secondary, [this] {
     switchViewMode(ViewMode::Queue, true);
   }));
 
   trackContent->addChild(std::move(transportRow));
 
-  // Compact volume row
+  // Centered volume bar below transport
   auto volRow = ui::row({
       .align = FlexAlign::Center,
       .justify = FlexJustify::Center,
       .gap = Style::spaceSm * scale,
+      .paddingV = 8.0F * scale,
   });
   volRow->addChild(
       ui::button({
           .out = &m_muteButton,
           .glyph = "volume-high",
-          .glyphSize = 18.0F * scale,
+          .glyphSize = 22.0F * scale,
           .variant = ButtonVariant::Ghost,
-          .minWidth = 32.0F * scale,
-          .minHeight = 32.0F * scale,
+          .minWidth = 36.0F * scale,
+          .minHeight = 36.0F * scale,
           .paddingV = 0.0F,
           .paddingH = 0.0F,
-          .radius = 16.0F * scale,
+          .radius = 18.0F * scale,
           .onClick =
               [this] {
                 if (m_volume <= 0.005) {
@@ -425,9 +474,9 @@ void MediaShadePanel::create() {
           .minValue = 0.0F,
           .maxValue = 100.0F,
           .step = 1.0F,
-          .trackHeight = 5.0F * scale,
-          .thumbSize = 12.0F * scale,
-          .controlHeight = 22.0F * scale,
+          .trackHeight = 6.0F * scale,
+          .thumbSize = 14.0F * scale,
+          .controlHeight = 24.0F * scale,
           .width = kVolumeWidth * scale,
           .onValueChanged =
               [this](double pct) {
@@ -442,34 +491,34 @@ void MediaShadePanel::create() {
       ui::label({
           .out = &m_volumeLabel,
           .text = "100%",
-          .fontSize = 12.0F * scale,
+          .fontSize = 14.0F * scale,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          .width = 38.0F * scale,
+          .width = 44.0F * scale,
       })
   );
   trackContent->addChild(std::move(volRow));
 
   nowPlaying->addChild(std::move(trackContent));
 
-  // Empty state
+  // Empty state (MediaShade.qml lines 701-724)
   auto emptyState = ui::column({
       .out = &m_emptyState,
       .align = FlexAlign::Center,
       .justify = FlexJustify::Center,
-      .gap = Style::spaceMd * scale,
+      .gap = 16.0F * scale,
       .visible = false,
   });
   emptyState->addChild(
       ui::glyph({
           .glyph = "music",
-          .glyphSize = 64.0F * scale,
+          .glyphSize = 84.0F * scale,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
       })
   );
   emptyState->addChild(
       ui::label({
           .text = "Nothing playing",
-          .fontSize = 18.0F * scale,
+          .fontSize = 20.0F * scale,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
       })
   );
@@ -485,34 +534,46 @@ void MediaShadePanel::create() {
 
   rootNode->addChild(std::move(nowPlaying));
 
-  // --- Tmus Queue / Library / Search view ---
-  auto tmusView = ui::column({
-      .out = &m_tmusView,
-      .align = FlexAlign::Stretch,
-      .gap = Style::spaceSm * scale,
-      .paddingV = Style::spaceMd * scale,
-      .paddingH = Style::spaceLg * scale,
+  // --- Centered TmusView overlay (MediaShade.qml lines 684-699: centered, ~760px wide, clean card) ---
+  auto tmusCenterHost = ui::column({
+      .out = &m_tmusCenterHost,
+      .align = FlexAlign::Center,
+      .justify = FlexJustify::Center,
       .visible = false,
-      .configure = [](Flex& flex) { flex.setZIndex(2); },
+      .configure = [](Flex& flex) { flex.setZIndex(4); },
+  });
+
+  auto tmusCard = ui::column({
+      .out = &m_tmusCard,
+      .align = FlexAlign::Stretch,
+      .gap = 10.0F * scale,
+      .paddingV = 18.0F * scale,
+      .paddingH = 22.0F * scale,
+      .fill = colorSpecFromRole(ColorRole::SurfaceContainer, 0.72F),
+      .radius = 20.0F * scale,
+      .border = colorSpecFromRole(ColorRole::OutlineVariant, 0.35F),
+      .borderWidth = 1.0F * scale,
+      .width = kTmusCardWidth * scale,
+      .height = kTmusCardHeight * scale,
   });
 
   auto tmusHeader = ui::row({
       .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
+      .gap = 8.0F * scale,
   });
 
   tmusHeader->addChild(
       ui::button({
           .out = &m_tmusModeButton,
           .glyph = "playlist",
-          .glyphSize = 18.0F * scale,
+          .glyphSize = 19.0F * scale,
           .variant = ButtonVariant::Secondary,
           .tooltip = "Toggle Queue / Library",
-          .minWidth = 36.0F * scale,
-          .minHeight = 36.0F * scale,
+          .minWidth = 38.0F * scale,
+          .minHeight = 38.0F * scale,
           .paddingV = 0.0F,
           .paddingH = 0.0F,
-          .radius = 18.0F * scale,
+          .radius = 19.0F * scale,
           .onClick =
               [this] {
                 if (m_searchInput != nullptr && !m_searchInput->value().empty()) {
@@ -532,16 +593,15 @@ void MediaShadePanel::create() {
   tmusHeader->addChild(
       ui::input({
           .out = &m_searchInput,
-          .placeholder = "Search tmus...",
-          .fontSize = 14.0F * scale,
-          .controlHeight = 36.0F * scale,
+          .placeholder = "Search tmus",
+          .fontSize = 15.0F * scale,
+          .controlHeight = 38.0F * scale,
           .clearButtonEnabled = true,
           .flexGrow = 1.0F,
           .onChange =
               [this](const std::string& val) {
-                const auto trimmed = val;
-                m_pendingSearchQuery = trimmed;
-                if (trimmed.empty()) {
+                m_pendingSearchQuery = val;
+                if (val.empty()) {
                   m_searchDebounceMs = -1.0F;
                   if (m_viewMode == ViewMode::Search) {
                     switchViewMode(ViewMode::Queue, true);
@@ -565,7 +625,7 @@ void MediaShadePanel::create() {
       ui::label({
           .out = &m_tmusCountLabel,
           .text = "",
-          .fontSize = 12.0F * scale,
+          .fontSize = 13.0F * scale,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
       })
   );
@@ -574,32 +634,32 @@ void MediaShadePanel::create() {
       ui::button({
           .out = &m_tmusBackButton,
           .glyph = "arrow-left",
-          .glyphSize = 18.0F * scale,
+          .glyphSize = 19.0F * scale,
           .variant = ButtonVariant::Ghost,
           .tooltip = "Back to Now Playing",
-          .minWidth = 36.0F * scale,
-          .minHeight = 36.0F * scale,
+          .minWidth = 38.0F * scale,
+          .minHeight = 38.0F * scale,
           .paddingV = 0.0F,
           .paddingH = 0.0F,
-          .radius = 18.0F * scale,
+          .radius = 19.0F * scale,
           .onClick = [this] { switchViewMode(ViewMode::NowPlaying, false); },
       })
   );
 
-  tmusView->addChild(std::move(tmusHeader));
+  tmusCard->addChild(std::move(tmusHeader));
 
-  tmusView->addChild(
+  tmusCard->addChild(
       ui::label({
           .out = &m_tmusStatusLabel,
           .text = "",
-          .fontSize = 13.0F * scale,
+          .fontSize = 14.0F * scale,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
           .textAlign = TextAlign::Center,
           .visible = false,
       })
   );
 
-  tmusView->addChild(
+  tmusCard->addChild(
       ui::scrollView({
           .out = &m_tmusScroll,
           .state = &m_tmusScrollState,
@@ -616,16 +676,18 @@ void MediaShadePanel::create() {
       })
   );
 
-  tmusView->addChild(
+  tmusCard->addChild(
       ui::label({
-          .text = "Space play/pause · ←/→ track · Shift+←/→ seek · Tab queue/player · / search · Esc back",
-          .fontSize = 11.0F * scale,
+          .text = "Space play/pause · ←/→ track · Shift+←/→ seek · Tab queue/library · / search · Esc back",
+          .fontSize = 12.0F * scale,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
           .textAlign = TextAlign::Center,
       })
   );
 
-  rootNode->addChild(std::move(tmusView));
+  tmusCenterHost->addChild(std::move(tmusCard));
+  rootNode->addChild(std::move(tmusCenterHost));
+
   setRoot(std::move(rootNode));
 }
 
@@ -701,7 +763,7 @@ bool MediaShadePanel::handleGlobalKey(
       switchViewMode(ViewMode::NowPlaying, false);
       return true;
     }
-    return false; // Let PanelManager close panel
+    return false;
   }
 
   if (searchFocused) {
@@ -763,7 +825,6 @@ bool MediaShadePanel::handleGlobalKey(
 }
 
 void MediaShadePanel::onFrameTick(float deltaMs, Renderer& renderer) {
-  // Drain async lyrics / tmus results
   bool gotLyrics = false;
   bool gotTmus = false;
   {
@@ -792,7 +853,6 @@ void MediaShadePanel::onFrameTick(float deltaMs, Renderer& renderer) {
     PanelManager::instance().requestLayout();
   }
 
-  // Search debounce timer
   if (m_searchDebounceMs >= 0.0F) {
     m_searchDebounceMs -= deltaMs;
     if (m_searchDebounceMs <= 0.0F) {
@@ -803,7 +863,6 @@ void MediaShadePanel::onFrameTick(float deltaMs, Renderer& renderer) {
     }
   }
 
-  // Advance bottom audio wave visualizer
   if (m_visualizer != nullptr && m_spectrum != nullptr && m_spectrumListenerId != 0) {
     const auto& bands = m_spectrum->values(m_spectrumListenerId);
     if (!bands.empty()) {
@@ -814,7 +873,6 @@ void MediaShadePanel::onFrameTick(float deltaMs, Renderer& renderer) {
     m_visualizer->advance(deltaMs, audioActive);
   }
 
-  // Poll media state & synced lyric line
   m_pollAccumMs += deltaMs;
   if (gotLyrics || m_pollAccumMs >= kPollIntervalMs) {
     m_pollAccumMs = 0.0F;
@@ -836,25 +894,45 @@ void MediaShadePanel::doLayout(Renderer& renderer, float width, float height) {
   const float scale = contentScale();
   root()->setSize(width, height);
 
+  if (m_shadeBg != nullptr) {
+    m_shadeBg->setPosition(0.0F, 0.0F);
+    m_shadeBg->setSize(width, height);
+    m_shadeBg->layout(renderer);
+  }
+
   if (m_backdropArt != nullptr) {
-    const Color topScrim = withAlpha(colorForRole(ColorRole::Surface), 0.62F);
-    const Color bottomScrim = withAlpha(colorForRole(ColorRole::Surface), 0.84F);
+    const Color topScrim = withAlpha(colorForRole(ColorRole::Surface), 0.52F);
+    const Color midScrim = withAlpha(colorForRole(ColorRole::Surface), 0.58F);
+    const Color botScrim = withAlpha(colorForRole(ColorRole::Surface), 0.76F);
     m_backdropArt->setPosition(0.0F, 0.0F);
     m_backdropArt->setSize(width, height);
     m_backdropArt->setScrim(
         ImageScrim{
             .direction = GradientDirection::Vertical,
-            .stops = {{{0.0F, topScrim}, {0.45F, topScrim}, {1.0F, bottomScrim}}},
+            .stops = {{{0.0F, topScrim}, {0.5F, midScrim}, {1.0F, botScrim}}},
             .enabled = true,
         }
     );
+  }
+
+  // Trigger artwork decode after geometry is set so decodeTargetSize sees final bounds
+  refreshArtworkTextures(renderer);
+
+  if (m_backdropArt != nullptr) {
     m_backdropArt->setVisible(m_hasTrack && m_backdropArt->hasImage());
+    m_backdropArt->layout(renderer);
+  }
+
+  if (m_dismissArea != nullptr) {
+    m_dismissArea->setPosition(0.0F, 0.0F);
+    m_dismissArea->setSize(width, height);
   }
 
   if (m_visualizer != nullptr) {
     const float visH = kVisualizerHeight * scale;
     m_visualizer->setPosition(0.0F, std::max(0.0F, height - visH));
     m_visualizer->setSize(width, visH);
+    m_visualizer->layout(renderer);
   }
 
   if (m_nowPlayingView != nullptr) {
@@ -863,13 +941,16 @@ void MediaShadePanel::doLayout(Renderer& renderer, float width, float height) {
     m_nowPlayingView->layout(renderer);
   }
 
-  if (m_tmusView != nullptr) {
-    m_tmusView->setPosition(0.0F, 0.0F);
-    m_tmusView->setSize(width, height);
-    m_tmusView->layout(renderer);
+  if (m_tmusCenterHost != nullptr) {
+    if (m_tmusCard != nullptr) {
+      const float cardW = std::min(kTmusCardWidth * scale, std::max(360.0F, width - 64.0F * scale));
+      const float cardH = std::min(kTmusCardHeight * scale, std::max(320.0F, height - (kVisualizerHeight + 120.0F) * scale));
+      m_tmusCard->setSize(cardW, cardH);
+    }
+    m_tmusCenterHost->setPosition(0.0F, 0.0F);
+    m_tmusCenterHost->setSize(width, std::max(0.0F, height - kVisualizerHeight * 0.45F * scale));
+    m_tmusCenterHost->layout(renderer);
   }
-
-  refreshArtworkTextures(renderer);
 }
 
 void MediaShadePanel::syncMediaState(Renderer* renderer) {
@@ -933,7 +1014,6 @@ void MediaShadePanel::syncMediaState(Renderer* renderer) {
     m_artistLabel->setText(artist.empty() ? player.album : artist);
   }
 
-  // Sync sliders without firing callbacks
   m_syncingSliders = true;
   if (m_seekSlider != nullptr) {
     m_seekSlider->setEnabled(m_canSeek);
@@ -973,10 +1053,9 @@ void MediaShadePanel::syncMediaState(Renderer* renderer) {
   }
   if (m_repeatButton != nullptr) {
     m_repeatButton->setGlyph(repeatGlyphFor(player.loopStatus));
-    m_repeatButton->setVariant(toggleVariant(player.loopStatus != "None"));
+    m_repeatButton->setVariant(player.loopStatus != "None" ? ButtonVariant::Primary : ButtonVariant::Secondary);
   }
 
-  // Track change -> fetch lyrics & resolve art
   const std::string nextTrackKey = artist + "\x1f" + player.title;
   if (nextTrackKey != m_trackKey) {
     m_trackKey = nextTrackKey;
@@ -988,24 +1067,45 @@ void MediaShadePanel::syncMediaState(Renderer* renderer) {
     startLyricsFetch(artist, player.title, static_cast<int>(std::round(m_durationSec)));
   }
 
-  const std::string effectiveArt = mpris::effectiveArtUrl(player);
+  const std::string rawArt = mpris::effectiveArtUrl(player);
+  const std::string effectiveArt = upgradeArtUrl(rawArt);
   if (effectiveArt != m_artUrl || m_artPath.empty()) {
-    m_artUrl = effectiveArt;
+    if (effectiveArt != m_artUrl) {
+      m_artUrl = effectiveArt;
+      m_loadedArtPath.clear();
+    }
     const std::weak_ptr<void> alive = m_aliveGuard;
     m_artPath = mpris::resolveArtworkSource(
         m_httpClient, m_pendingArtDownloads, effectiveArt,
-        [this, alive] {
+        [this, alive, effectiveArt] {
           if (alive.expired()) {
             return;
           }
+          m_artPath = mpris::cachedArtworkPath(effectiveArt);
           m_loadedArtPath.clear();
           PanelManager::instance().requestLayout();
         },
         alive
     );
+    // Fallback to raw (non-upgraded) cached art if upgraded URL is still downloading or 404s
+    if (m_artPath.empty() && rawArt != effectiveArt) {
+      m_artPath = mpris::resolveArtworkSource(
+          m_httpClient, m_pendingArtDownloads, rawArt,
+          [this, alive, rawArt] {
+            if (alive.expired() || !m_artPath.empty()) {
+              return;
+            }
+            m_artPath = mpris::cachedArtworkPath(rawArt);
+            m_loadedArtPath.clear();
+            PanelManager::instance().requestLayout();
+          },
+          alive
+      );
+    }
   }
-  if (renderer != nullptr) {
+  if (renderer != nullptr && !m_artPath.empty() && m_artPath != m_loadedArtPath) {
     refreshArtworkTextures(*renderer);
+    PanelManager::instance().requestLayout();
   }
 
   updateCurrentLyric(m_positionSec);
@@ -1025,7 +1125,7 @@ void MediaShadePanel::refreshArtworkTextures(Renderer& renderer) {
   if (m_backdropArt != nullptr) {
     (void)m_backdropArt->setSourceFile(
         renderer, m_artPath,
-        ImageSourceOptions{.targetSize = kBackdropDecodeSize, .blurRadius = kBackdropBlurRadius}
+        ImageSourceOptions{.targetSize = 0, .blurRadius = kBackdropBlurRadius}
     );
   }
 }
@@ -1126,11 +1226,11 @@ void MediaShadePanel::switchViewMode(ViewMode mode, bool fetch) {
   if (m_nowPlayingView != nullptr) {
     m_nowPlayingView->setVisible(inNowPlaying);
   }
-  if (m_tmusView != nullptr) {
-    m_tmusView->setVisible(!inNowPlaying);
+  if (m_tmusCenterHost != nullptr) {
+    m_tmusCenterHost->setVisible(!inNowPlaying);
   }
   if (m_queueButton != nullptr) {
-    m_queueButton->setVariant(toggleVariant(!inNowPlaying));
+    m_queueButton->setVariant(!inNowPlaying ? ButtonVariant::Primary : ButtonVariant::Secondary);
   }
   if (m_tmusModeButton != nullptr) {
     if (mode == ViewMode::PlaylistTracks) {
@@ -1148,7 +1248,7 @@ void MediaShadePanel::switchViewMode(ViewMode mode, bool fetch) {
     if (mode == ViewMode::PlaylistTracks && !m_playlistTitle.empty()) {
       m_searchInput->setPlaceholder(m_playlistTitle);
     } else {
-      m_searchInput->setPlaceholder("Search tmus...");
+      m_searchInput->setPlaceholder("Search tmus");
     }
   }
 
@@ -1320,23 +1420,22 @@ void MediaShadePanel::rebuildTmusRows() {
     const auto& item = m_tmusRows[i];
     const bool isPlayingRow = (m_viewMode == ViewMode::Queue && static_cast<int>(i) == m_tmusQueueIndex);
 
-    std::string prefix = isPlayingRow ? "▶  " : std::format("{:>2}.  ", i + 1);
+    std::string prefix = isPlayingRow ? "▶  " : std::format("{:>3}.  ", i + 1);
     std::string label = prefix + item.title;
     if (!item.subtitle.empty()) {
-      label += "  —  " + item.subtitle;
+      label += "  ·  " + item.subtitle;
     }
 
     content->addChild(
         ui::button({
             .text = label,
-            .fontSize = 13.5F * scale,
+            .fontSize = 14.0F * scale,
             .contentAlign = ButtonContentAlign::Start,
             .variant = isPlayingRow ? ButtonVariant::Primary : ButtonVariant::Ghost,
-            .minHeight = 40.0F * scale,
-            .paddingV = 6.0F * scale,
-            .paddingH = 12.0F * scale,
-            .styleRadius = Style::radiusSm,
-            .styleRadiusScale = scale,
+            .minHeight = 44.0F * scale,
+            .paddingV = 8.0F * scale,
+            .paddingH = 14.0F * scale,
+            .radius = 10.0F * scale,
             .onClick = [this, i] { activateTmusRow(i); },
             .configure = [](Button& b) {
               b.setFillWidth(true);
@@ -1347,8 +1446,8 @@ void MediaShadePanel::rebuildTmusRows() {
   }
 
   m_tmusScroll->requestScrollToOffset(
-      m_viewMode == ViewMode::Queue && m_tmusQueueIndex > 3
-          ? static_cast<float>(m_tmusQueueIndex - 3) * (44.0F * scale)
+      m_viewMode == ViewMode::Queue && m_tmusQueueIndex > 4
+          ? static_cast<float>(m_tmusQueueIndex - 4) * (48.0F * scale)
           : 0.0F
   );
 }
