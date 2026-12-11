@@ -701,6 +701,7 @@ _noctalia_sources = files(
   'src/shell/session/session_action_meta.cpp',
   'src/shell/session/session_action_runner.cpp',
   'src/shell/session/session_ipc.cpp',
+  'src/shell/media/media_shade_panel.cpp',
   'src/shell/session/session_panel.cpp',
   'src/shell/setup_wizard/setup_wizard_panel.cpp',
   'src/system/telemetry_service.cpp',
