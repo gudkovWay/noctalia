@@ -27,6 +27,7 @@ namespace desktop_settings {
         {.type = "clock", .labelKey = "desktop-widgets.editor.types.clock"},
         {.type = "fancy_audio_visualizer", .labelKey = "desktop-widgets.editor.types.fancy-audio-visualizer"},
         {.type = "label", .labelKey = "desktop-widgets.editor.types.label"},
+        {.type = "lyrics", .labelKey = "desktop-widgets.editor.types.lyrics"},
         {.type = "media_player", .labelKey = "desktop-widgets.editor.types.media-player"},
         {.type = "sticker", .labelKey = "desktop-widgets.editor.types.sticker"},
         {.type = "sysmon", .labelKey = "desktop-widgets.editor.types.system-monitor"},
@@ -361,6 +362,13 @@ namespace desktop_settings {
       add(doubleSpec("opacity", 1.0, 0.0, 1.0, 0.01));
       add(fontFamilySpec());
       add(boolSpec("shadow", true));
+    } else if (type == "lyrics") {
+      add(colorSpec("color", "primary"));
+      add(colorSpec("secondary_color", "on_surface"));
+      add(intSpec("font_size", 22, 12.0, 64.0, 1.0));
+      add(fontFamilySpec());
+      add(boolSpec("shadow", true));
+      add(boolSpec("hide_when_paused", false));
     } else if (type == "button") {
       add(boolSpec("background", true));
       add(glyphSpec("glyph", "heart"));

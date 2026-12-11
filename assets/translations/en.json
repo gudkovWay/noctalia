@@ -757,7 +757,9 @@
         "visualization-mode-wave": "Wave",
         "visualization-mode-wave-rings": "Wave + Rings",
         "wave-thickness": "Wave Thickness",
-        "widget-section": "Widget"
+        "widget-section": "Widget",
+        "hide-when-paused": "Hide when paused",
+        "font-size": "Font size"
       },
       "state": {
         "grid": "Grid"
@@ -776,7 +778,8 @@
         "sticker": "Sticker",
         "system-monitor": "System Monitor",
         "volume": "Volume",
-        "weather": "Weather"
+        "weather": "Weather",
+        "lyrics": "Lyrics"
       }
     },
     "media": {

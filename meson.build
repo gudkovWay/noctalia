@@ -612,6 +612,7 @@ _noctalia_sources = files(
   'src/shell/desktop/widgets/lumen_clock_face.cpp',
   'src/shell/desktop/widgets/desktop_fancy_audio_visualizer_widget.cpp',
   'src/shell/desktop/widgets/desktop_label_widget.cpp',
+  'src/shell/desktop/widgets/desktop_lyrics_widget.cpp',
   'src/shell/desktop/widgets/desktop_login_box_widget.cpp',
   'src/shell/desktop/widgets/desktop_media_player_widget.cpp',
   'src/shell/desktop/widgets/desktop_sticker_widget.cpp',

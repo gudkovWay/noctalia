@@ -757,7 +757,9 @@
         "visualization-mode-wave": "Волна",
         "visualization-mode-wave-rings": "Волна + кольца",
         "wave-thickness": "Толщина волны",
-        "widget-section": "Виджет"
+        "widget-section": "Виджет",
+        "hide-when-paused": "Скрывать на паузе",
+        "font-size": "Размер шрифта"
       },
       "state": {
         "grid": "Сетка"
@@ -776,7 +778,8 @@
         "sticker": "Стикер",
         "system-monitor": "Системный монитор",
         "volume": "Громкость",
-        "weather": "Погода"
+        "weather": "Погода",
+        "lyrics": "Текст песни"
       }
     },
     "media": {

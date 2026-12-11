@@ -263,37 +263,46 @@ void AudioSpectrumProgram::draw(
         const float t1 = pointCount <= 1 ? 0.0F : std::clamp(pos1 / static_cast<float>(pointCount - 1), 0.0F, 1.0F);
         Color color0 = solidColor2 ? style.color2 : colorAt(style.color1, style.color2, t0);
         Color color1 = solidColor2 ? style.color2 : colorAt(style.color1, style.color2, t1);
+        Color fillTop0 = color0;
+        Color fillTop1 = color1;
+        fillTop0.a *= solidColor2 ? 0.35F : 0.48F;
+        fillTop1.a *= solidColor2 ? 0.35F : 0.48F;
+        Color fillBot0 = fillTop0;
+        Color fillBot1 = fillTop1;
+        fillBot0.a *= 0.12F;
+        fillBot1.a *= 0.12F;
         Color fade0 = color0;
         fade0.a = 0.0F;
         Color fade1 = color1;
         fade1.a = 0.0F;
+        const float ridge = solidColor2 ? aa : std::max(aa, 2.0F / crossPixelScale);
 
         if (horizontal) {
           pushVertex(m_vertices, x0, topY0 - aa, fade0);
           pushVertex(m_vertices, x1, topY1 - aa, fade1);
-          pushVertex(m_vertices, x0, topY0 + aa, color0);
-          pushVertex(m_vertices, x0, topY0 + aa, color0);
+          pushVertex(m_vertices, x0, topY0 + ridge, color0);
+          pushVertex(m_vertices, x0, topY0 + ridge, color0);
           pushVertex(m_vertices, x1, topY1 - aa, fade1);
-          pushVertex(m_vertices, x1, topY1 + aa, color1);
-          pushVertex(m_vertices, x0, topY0 + aa, color0);
-          pushVertex(m_vertices, x0, bottomY, color0);
-          pushVertex(m_vertices, x1, topY1 + aa, color1);
-          pushVertex(m_vertices, x0, bottomY, color0);
-          pushVertex(m_vertices, x1, bottomY, color1);
-          pushVertex(m_vertices, x1, topY1 + aa, color1);
+          pushVertex(m_vertices, x1, topY1 + ridge, color1);
+          pushVertex(m_vertices, x0, topY0 + ridge, fillTop0);
+          pushVertex(m_vertices, x0, bottomY, fillBot0);
+          pushVertex(m_vertices, x1, topY1 + ridge, fillTop1);
+          pushVertex(m_vertices, x0, bottomY, fillBot0);
+          pushVertex(m_vertices, x1, bottomY, fillBot1);
+          pushVertex(m_vertices, x1, topY1 + ridge, fillTop1);
         } else {
           pushVertex(m_vertices, topY0 - aa, x0, fade0);
           pushVertex(m_vertices, topY1 - aa, x1, fade1);
-          pushVertex(m_vertices, topY0 + aa, x0, color0);
-          pushVertex(m_vertices, topY0 + aa, x0, color0);
+          pushVertex(m_vertices, topY0 + ridge, x0, color0);
+          pushVertex(m_vertices, topY0 + ridge, x0, color0);
           pushVertex(m_vertices, topY1 - aa, x1, fade1);
-          pushVertex(m_vertices, topY1 + aa, x1, color1);
-          pushVertex(m_vertices, topY0 + aa, x0, color0);
-          pushVertex(m_vertices, bottomY, x0, color0);
-          pushVertex(m_vertices, topY1 + aa, x1, color1);
-          pushVertex(m_vertices, bottomY, x0, color0);
-          pushVertex(m_vertices, bottomY, x1, color1);
-          pushVertex(m_vertices, topY1 + aa, x1, color1);
+          pushVertex(m_vertices, topY1 + ridge, x1, color1);
+          pushVertex(m_vertices, topY0 + ridge, x0, fillTop0);
+          pushVertex(m_vertices, bottomY, x0, fillBot0);
+          pushVertex(m_vertices, topY1 + ridge, x1, fillTop1);
+          pushVertex(m_vertices, bottomY, x0, fillBot0);
+          pushVertex(m_vertices, bottomY, x1, fillBot1);
+          pushVertex(m_vertices, topY1 + ridge, x1, fillTop1);
         }
       }
     };

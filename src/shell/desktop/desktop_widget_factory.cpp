@@ -10,6 +10,7 @@
 #include "shell/desktop/widgets/desktop_clock_widget.h"
 #include "shell/desktop/widgets/desktop_fancy_audio_visualizer_widget.h"
 #include "shell/desktop/widgets/desktop_label_widget.h"
+#include "shell/desktop/widgets/desktop_lyrics_widget.h"
 #include "shell/desktop/widgets/desktop_login_box_widget.h"
 #include "shell/desktop/widgets/desktop_media_player_widget.h"
 #include "shell/desktop/widgets/desktop_sticker_widget.h"
@@ -460,6 +461,22 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
             .shadow = getBoolSetting(settings, "shadow", true),
             .scrollStepPercent = getIntSetting(settings, "scroll_step", 5),
             .config = m_scriptDeps.configService,
+        }
+    );
+    applyCommonSettings(*widget, settings);
+    widget->setContentScale(contentScale);
+    return widget;
+  }
+
+  if (type == "lyrics") {
+    auto widget = std::make_unique<DesktopLyricsWidget>(
+        m_mpris,
+        DesktopLyricsWidget::Options{
+            .color = getColorSpecSetting(settings, "color", colorSpecFromRole(ColorRole::Primary)),
+            .secondaryColor = getColorSpecSetting(settings, "secondary_color", colorSpecFromRole(ColorRole::OnSurface)),
+            .fontSize = getFloatSetting(settings, "font_size", 22.0F),
+            .shadow = getBoolSetting(settings, "shadow", true),
+            .hideWhenPaused = getBoolSetting(settings, "hide_when_paused", false),
         }
     );
     applyCommonSettings(*widget, settings);
