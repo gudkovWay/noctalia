@@ -96,6 +96,14 @@ public:
     markPaintDirty();
   }
 
+  void setAudioFx(const WallpaperAudioFxParams& audioFx) {
+    if (m_audioFx == audioFx) {
+      return;
+    }
+    m_audioFx = audioFx;
+    markPaintDirty();
+  }
+
   void draw(RenderBackend& backend, const CustomDrawContext& context) const override;
 
 private:
@@ -115,4 +123,5 @@ private:
   Color m_fillColor = rgba(0.0F, 0.0F, 0.0F, 1.0F);
   TransitionParams m_params;
   WallpaperSpanParams m_span;
+  WallpaperAudioFxParams m_audioFx;
 };

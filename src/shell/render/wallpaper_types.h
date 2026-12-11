@@ -4,6 +4,7 @@
 #include "render/core/mat3.h"
 #include "render/core/texture_handle.h"
 
+#include <array>
 #include <cstdint>
 
 // Config-owned enum, forward-declared so this header does not pull in config_types.
@@ -71,6 +72,34 @@ struct WallpaperLayer {
   float imageHeight = 0.0F;
 };
 
+// Audio-reactive static wallpaper shader state (zoom, kick shake/blur, edge glow,
+// ripples, pulse, VHS, RGB split, hue shift). When active is false, WallpaperProgram
+// runs the regular transition/static shader with zero extra GPU cost.
+struct WallpaperAudioFxParams {
+  bool active = false;
+  float zoom = 0.0F;
+  float shakeX = 0.0F;
+  float shakeY = 0.0F;
+  float blur = 0.0F;
+  float pulse = 0.0F;
+  float vhs = 0.0F;
+  float rgb = 0.0F;
+  float hue = 0.0F;
+  float hueMix = 0.0F;
+  float sat = 0.0F;
+  float contrast = 0.0F;
+  float time = 0.0F;
+  float centerX = 0.5F;
+  float centerY = 0.5F;
+  std::array<float, 4> rippleAges = {-1.0F, -1.0F, -1.0F, -1.0F};
+  std::array<float, 4> rippleAmps = {0.0F, 0.0F, 0.0F, 0.0F};
+  float glowStrength = 0.0F;
+  float glowSize = 0.28F;
+  Color glowColor = rgba(0.0F, 0.0F, 0.0F, 0.35F);
+
+  bool operator==(const WallpaperAudioFxParams&) const = default;
+};
+
 // All inputs for a single wallpaper draw: the two cross-faded layers plus
 // geometry, transition state, and fill parameters. fillMode carries the
 // WallpaperFillMode value as the float the shader takes.
@@ -88,4 +117,5 @@ struct WallpaperDrawParams {
   Color fillColor = rgba(0.0F, 0.0F, 0.0F, 1.0F);
   Mat3 transform = Mat3::identity();
   WallpaperSpanParams span{};
+  WallpaperAudioFxParams audioFx{};
 };

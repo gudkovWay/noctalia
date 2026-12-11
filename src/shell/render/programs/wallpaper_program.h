@@ -61,11 +61,31 @@ private:
     GLint angleLoc = -1;
     GLint maxBlockSizeLoc = -1;
     GLint cellSizeLoc = -1;
+    // Audio-reactive static wallpaper FX uniforms (used by m_audioFxProgram)
+    GLint fxZoomLoc = -1;
+    GLint fxShakeLoc = -1;
+    GLint fxBlurLoc = -1;
+    GLint fxPulseLoc = -1;
+    GLint fxVhsLoc = -1;
+    GLint fxRgbLoc = -1;
+    GLint fxHueLoc = -1;
+    GLint fxHueMixLoc = -1;
+    GLint fxSatLoc = -1;
+    GLint fxContrastLoc = -1;
+    GLint fxTimeLoc = -1;
+    GLint fxCenterLoc = -1;
+    GLint fxRippleAgesLoc = -1;
+    GLint fxRippleAmpsLoc = -1;
+    GLint fxGlowStrengthLoc = -1;
+    GLint fxGlowSizeLoc = -1;
+    GLint fxGlowColorLoc = -1;
   };
 
+  void initProgramData(ProgramData& pd, const char* fragSource, bool requireProgress);
   void initProgram(std::size_t index, const char* fragSource);
 
   std::array<ProgramData, kTransitionCount> m_programs;
+  ProgramData m_audioFxProgram;
 };
 
 // Draws through the backend's WallpaperProgram instance.

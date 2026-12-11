@@ -6,6 +6,7 @@
 #include "shell/wallpaper/wallpaper_shuffle_state.h"
 #include "ui/signal.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -17,6 +18,7 @@
 
 class ConfigService;
 class IpcService;
+class PipeWireSpectrum;
 class RenderContext;
 class WaylandConnection;
 enum class ThemeMode : std::uint8_t;
@@ -44,6 +46,7 @@ public:
       WaylandConnection& wayland, ConfigService* config, RenderContext* renderContext, SharedTextureCache* textureCache,
       noctalia::theme::ThemeService* themeService = nullptr
   );
+  void setSpectrum(PipeWireSpectrum* spectrum);
   void onOutputChange();
   // Mark an output as driven by an external wallpaper source (e.g. an mpvpaper plugin):
   // its Background surface is torn down so the external surface shows through. Runtime-only
@@ -137,12 +140,18 @@ private:
   void runQueuedWallpaper(WallpaperInstance& instance);
   void updateRendererState(WallpaperInstance& instance);
   void releaseInstanceTextures(WallpaperInstance& inst);
+  void syncAudioFxSubscription();
+  void onSpectrumFrame();
+  void clearAudioFx();
+  void syncSkwdWallState();
 
   WaylandConnection* m_wayland = nullptr;
   ConfigService* m_config = nullptr;
   RenderContext* m_renderContext = nullptr;
   SharedTextureCache* m_textureCache = nullptr;
   noctalia::theme::ThemeService* m_themeService = nullptr;
+  PipeWireSpectrum* m_spectrum = nullptr;
+  std::uint64_t m_spectrumListenerId = 0;
   bool m_wallpaperEnabled = false;
   WallpaperConfig m_lastWallpaperConfig{};
   bool m_syncedPickValid = false;
@@ -150,6 +159,27 @@ private:
   TransitionParams m_syncedParams{};
   std::int64_t m_lastAutomationSecondStamp = -1;
   std::int64_t m_lastAutomationSwitchSecond = -1;
+  // Audio-reactive static wallpaper state
+  WallpaperAudioFxParams m_audioFxParams{};
+  std::chrono::steady_clock::time_point m_lastAudioFxFrame{};
+  float m_fxTime = 0.0F;
+  float m_fxFade = 0.0F;
+  float m_fxPrevBass = 0.0F;
+  float m_fxBassSmooth = 0.0F;
+  float m_fxKick = 0.0F;
+  float m_fxKickPeak = 0.05F;
+  float m_fxLastKick = 0.0F;
+  float m_fxSinceOnset = 1.0F;
+  float m_fxBassPeak = 0.15F;
+  float m_fxHueDrift = 0.0F;
+  float m_fxHueKick = 0.0F;
+  float m_fxHueTarget = 0.0F;
+  std::array<float, 4> m_fxWaveAges = {-1.0F, -1.0F, -1.0F, -1.0F};
+  std::array<float, 4> m_fxWaveAmps = {0.0F, 0.0F, 0.0F, 0.0F};
+  std::size_t m_fxWaveSlot = 0;
+  // Skwd-wall integration cache
+  std::int64_t m_skwdLastMtimeNs = -1;
+  bool m_skwdManagingExternal = false;
   // Startup automation runs before instances exist, so onStateChange() cannot derive
   // per-connector changes from them; it reports these instead.
   std::vector<WallpaperChange> m_pendingStartupChanges;

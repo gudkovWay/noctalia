@@ -34,6 +34,7 @@ void WallpaperNode::draw(RenderBackend& backend, const CustomDrawContext& contex
           .fillColor = m_fillColor,
           .transform = context.transform,
           .span = m_span,
+          .audioFx = m_audioFx,
       }
   );
 }

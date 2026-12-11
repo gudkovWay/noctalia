@@ -1,6 +1,7 @@
 #include "shell/render/programs/wallpaper_program.h"
 
 #include "render/backend/render_backend.h"
+#include "shell/render/programs/wallpaper_audio_fx_glsl.h"
 #include "shell/render/programs/wallpaper_sampling_glsl.h"
 #include "shell/render/programs/wallpaper_transition_fx_a_glsl.h"
 #include "shell/render/programs/wallpaper_transition_fx_b_glsl.h"
@@ -519,25 +520,31 @@ void WallpaperProgram::ensureInitialized() {
   initProgram(static_cast<std::size_t>(WallpaperTransition::Sakura), wallpaper_extra::kSakuraFragment);
   initProgram(static_cast<std::size_t>(WallpaperTransition::Datamosh), wallpaper_extra::kDatamoshFragment);
   initProgram(static_cast<std::size_t>(WallpaperTransition::Corrupt), wallpaper_extra::kCorruptFragment);
+  initProgramData(m_audioFxProgram, wallpaper_audio_fx::kAudioFxFragment, /*requireProgress=*/false);
 }
 
 void WallpaperProgram::destroy() {
   for (auto& pd : m_programs) {
     pd.program.destroy();
   }
+  m_audioFxProgram.program.destroy();
 }
 
 void WallpaperProgram::abandon() noexcept {
   for (auto& pd : m_programs) {
     pd.program.abandon();
   }
+  m_audioFxProgram.program.abandon();
 }
 
 void WallpaperProgram::initProgram(std::size_t index, const char* fragSource) {
+  initProgramData(m_programs[index], fragSource, /*requireProgress=*/true);
+}
+
+void WallpaperProgram::initProgramData(ProgramData& pd, const char* fragSource, bool requireProgress) {
   const std::string fullFrag =
       std::string(kCommonPrefix) + std::string(wallpaper_shader::kSamplingSource) + kCommonSuffix + fragSource;
 
-  auto& pd = m_programs[index];
   pd.program.create(kVertexShader, fullFrag.c_str());
 
   auto id = pd.program.id();
@@ -575,26 +582,47 @@ void WallpaperProgram::initProgram(std::size_t index, const char* fragSource) {
   pd.maxBlockSizeLoc = glGetUniformLocation(id, "u_maxBlockSize");
   pd.cellSizeLoc = glGetUniformLocation(id, "u_cellSize");
 
+  // Audio-reactive static wallpaper FX uniforms
+  pd.fxZoomLoc = glGetUniformLocation(id, "u_fxZoom");
+  pd.fxShakeLoc = glGetUniformLocation(id, "u_fxShake");
+  pd.fxBlurLoc = glGetUniformLocation(id, "u_fxBlur");
+  pd.fxPulseLoc = glGetUniformLocation(id, "u_fxPulse");
+  pd.fxVhsLoc = glGetUniformLocation(id, "u_fxVhs");
+  pd.fxRgbLoc = glGetUniformLocation(id, "u_fxRgb");
+  pd.fxHueLoc = glGetUniformLocation(id, "u_fxHue");
+  pd.fxHueMixLoc = glGetUniformLocation(id, "u_fxHueMix");
+  pd.fxSatLoc = glGetUniformLocation(id, "u_fxSat");
+  pd.fxContrastLoc = glGetUniformLocation(id, "u_fxContrast");
+  pd.fxTimeLoc = glGetUniformLocation(id, "u_fxTime");
+  pd.fxCenterLoc = glGetUniformLocation(id, "u_fxCenter");
+  pd.fxRippleAgesLoc = glGetUniformLocation(id, "u_fxRippleAges");
+  pd.fxRippleAmpsLoc = glGetUniformLocation(id, "u_fxRippleAmps");
+  pd.fxGlowStrengthLoc = glGetUniformLocation(id, "u_fxGlowStrength");
+  pd.fxGlowSizeLoc = glGetUniformLocation(id, "u_fxGlowSize");
+  pd.fxGlowColorLoc = glGetUniformLocation(id, "u_fxGlowColor");
+
   if (pd.positionLoc < 0
       || pd.surfaceSizeLoc < 0
       || pd.quadSizeLoc < 0
       || pd.transformLoc < 0
       || pd.source1Loc < 0
-      || pd.progressLoc < 0) {
+      || (requireProgress && pd.progressLoc < 0)) {
     throw std::runtime_error("failed to query wallpaper shader locations");
   }
 }
 
 void WallpaperProgram::draw(const WallpaperDrawParams& p) const {
+  const bool useAudioFx = p.audioFx.active && p.progress <= 0.0001F && m_audioFxProgram.program.isValid();
   auto idx = static_cast<std::size_t>(p.transition);
-  if (idx >= kTransitionCount || !m_programs[idx].program.isValid() || p.quadWidth <= 0.0F || p.quadHeight <= 0.0F) {
+  if ((!useAudioFx && (idx >= kTransitionCount || !m_programs[idx].program.isValid()))
+      || p.quadWidth <= 0.0F || p.quadHeight <= 0.0F) {
     return;
   }
   if (p.from.kind == WallpaperSourceKind::Image && p.from.texture == 0) {
     return;
   }
 
-  const auto& pd = m_programs[idx];
+  const auto& pd = useAudioFx ? m_audioFxProgram : m_programs[idx];
   const TransitionParams& tp = p.params;
 
   static constexpr float kQuad[] = {
@@ -640,7 +668,9 @@ void WallpaperProgram::draw(const WallpaperDrawParams& p) const {
   if (pd.sourceColor2Loc >= 0) {
     glUniform4f(pd.sourceColor2Loc, p.to.color.r, p.to.color.g, p.to.color.b, p.to.color.a);
   }
-  glUniform1f(pd.progressLoc, p.progress);
+  if (pd.progressLoc >= 0) {
+    glUniform1f(pd.progressLoc, p.progress);
+  }
   if (pd.fillModeLoc >= 0) {
     glUniform1f(pd.fillModeLoc, p.fillMode);
   }
@@ -702,6 +732,61 @@ void WallpaperProgram::draw(const WallpaperDrawParams& p) const {
   }
   if (pd.cellSizeLoc >= 0) {
     glUniform1f(pd.cellSizeLoc, tp.cellSize);
+  }
+
+  if (useAudioFx) {
+    const auto& fx = p.audioFx;
+    if (pd.fxZoomLoc >= 0) {
+      glUniform1f(pd.fxZoomLoc, fx.zoom);
+    }
+    if (pd.fxShakeLoc >= 0) {
+      glUniform2f(pd.fxShakeLoc, fx.shakeX, fx.shakeY);
+    }
+    if (pd.fxBlurLoc >= 0) {
+      glUniform1f(pd.fxBlurLoc, fx.blur);
+    }
+    if (pd.fxPulseLoc >= 0) {
+      glUniform1f(pd.fxPulseLoc, fx.pulse);
+    }
+    if (pd.fxVhsLoc >= 0) {
+      glUniform1f(pd.fxVhsLoc, fx.vhs);
+    }
+    if (pd.fxRgbLoc >= 0) {
+      glUniform1f(pd.fxRgbLoc, fx.rgb);
+    }
+    if (pd.fxHueLoc >= 0) {
+      glUniform1f(pd.fxHueLoc, fx.hue);
+    }
+    if (pd.fxHueMixLoc >= 0) {
+      glUniform1f(pd.fxHueMixLoc, fx.hueMix);
+    }
+    if (pd.fxSatLoc >= 0) {
+      glUniform1f(pd.fxSatLoc, fx.sat);
+    }
+    if (pd.fxContrastLoc >= 0) {
+      glUniform1f(pd.fxContrastLoc, fx.contrast);
+    }
+    if (pd.fxTimeLoc >= 0) {
+      glUniform1f(pd.fxTimeLoc, fx.time);
+    }
+    if (pd.fxCenterLoc >= 0) {
+      glUniform2f(pd.fxCenterLoc, fx.centerX, fx.centerY);
+    }
+    if (pd.fxRippleAgesLoc >= 0) {
+      glUniform4f(pd.fxRippleAgesLoc, fx.rippleAges[0], fx.rippleAges[1], fx.rippleAges[2], fx.rippleAges[3]);
+    }
+    if (pd.fxRippleAmpsLoc >= 0) {
+      glUniform4f(pd.fxRippleAmpsLoc, fx.rippleAmps[0], fx.rippleAmps[1], fx.rippleAmps[2], fx.rippleAmps[3]);
+    }
+    if (pd.fxGlowStrengthLoc >= 0) {
+      glUniform1f(pd.fxGlowStrengthLoc, fx.glowStrength);
+    }
+    if (pd.fxGlowSizeLoc >= 0) {
+      glUniform1f(pd.fxGlowSizeLoc, fx.glowSize);
+    }
+    if (pd.fxGlowColorLoc >= 0) {
+      glUniform4f(pd.fxGlowColorLoc, fx.glowColor.r, fx.glowColor.g, fx.glowColor.b, fx.glowColor.a);
+    }
   }
 
   // Draw fullscreen quad

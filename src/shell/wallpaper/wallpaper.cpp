@@ -6,6 +6,7 @@
 #include "core/random.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "ipc/ipc_service.h"
+#include "pipewire/pipewire_spectrum.h"
 #include "render/animation/animation.h"
 #include "render/backend/render_backend.h"
 #include "render/core/render_styles.h"
@@ -29,7 +30,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string_view>
@@ -353,8 +356,259 @@ Wallpaper::Wallpaper() {
 }
 
 Wallpaper::~Wallpaper() {
+  if (m_spectrum != nullptr && m_spectrumListenerId != 0) {
+    m_spectrum->removeChangeListener(m_spectrumListenerId);
+    m_spectrumListenerId = 0;
+  }
   for (auto& inst : m_instances) {
     releaseInstanceTextures(*inst);
+  }
+}
+
+void Wallpaper::setSpectrum(PipeWireSpectrum* spectrum) {
+  if (m_spectrum == spectrum) {
+    return;
+  }
+  if (m_spectrum != nullptr && m_spectrumListenerId != 0) {
+    m_spectrum->removeChangeListener(m_spectrumListenerId);
+    m_spectrumListenerId = 0;
+  }
+  m_spectrum = spectrum;
+  syncAudioFxSubscription();
+}
+
+void Wallpaper::clearAudioFx() {
+  m_fxFade = 0.0F;
+  m_fxBassSmooth = 0.0F;
+  m_fxPrevBass = 0.0F;
+  m_fxKick = 0.0F;
+  m_fxLastKick = 0.0F;
+  m_fxWaveAges = {-1.0F, -1.0F, -1.0F, -1.0F};
+  m_fxWaveAmps = {0.0F, 0.0F, 0.0F, 0.0F};
+  const bool wasActive = m_audioFxParams.active;
+  m_audioFxParams = WallpaperAudioFxParams{};
+  if (wasActive) {
+    for (auto& inst : m_instances) {
+      if (inst->wallpaperNode != nullptr) {
+        inst->wallpaperNode->setAudioFx(m_audioFxParams);
+      }
+      if (inst->surface != nullptr) {
+        inst->surface->requestRedraw();
+      }
+    }
+  }
+}
+
+void Wallpaper::syncAudioFxSubscription() {
+  const bool wantAudio = m_spectrum != nullptr && m_wallpaperEnabled && m_config != nullptr
+      && m_config->config().wallpaper.audioFx.enabled && !m_instances.empty();
+  if (!wantAudio) {
+    if (m_spectrum != nullptr && m_spectrumListenerId != 0) {
+      m_spectrum->removeChangeListener(m_spectrumListenerId);
+      m_spectrumListenerId = 0;
+    }
+    clearAudioFx();
+    return;
+  }
+  if (m_spectrumListenerId == 0) {
+    m_lastAudioFxFrame = std::chrono::steady_clock::now();
+    m_spectrumListenerId = m_spectrum->addChangeListener(48, [this] { onSpectrumFrame(); });
+  }
+}
+
+void Wallpaper::onSpectrumFrame() {
+  if (m_spectrum == nullptr || m_spectrumListenerId == 0 || m_config == nullptr || m_instances.empty()) {
+    return;
+  }
+  const auto& cfg = m_config->config().wallpaper.audioFx;
+  if (!cfg.enabled) {
+    clearAudioFx();
+    return;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  float dt = std::chrono::duration<float>(now - m_lastAudioFxFrame).count();
+  m_lastAudioFxFrame = now;
+  dt = std::clamp(dt, 0.001F, 0.05F);
+
+  const auto& bands = m_spectrum->values(m_spectrumListenerId);
+  const bool isIdle = m_spectrum->idle() || bands.empty();
+
+  float level = 0.0F;
+  float bassRaw = 0.0F;
+  if (!isIdle) {
+    const std::size_t bassCount = std::min<std::size_t>(8, bands.size());
+    for (std::size_t i = 0; i < bassCount; ++i) {
+      bassRaw += bands[i];
+    }
+    bassRaw /= static_cast<float>(bassCount);
+    for (float v : bands) {
+      level += v;
+    }
+    level /= static_cast<float>(bands.size());
+  }
+
+  // Smooth fade in/out so effects gracefully settle to 0 when audio pauses.
+  const float fadeTarget = isIdle ? 0.0F : 1.0F;
+  const float fadeRate = isIdle ? 4.5F : 8.0F;
+  m_fxFade += (fadeTarget - m_fxFade) * std::min(1.0F, dt * fadeRate);
+  if (isIdle && m_fxFade < 0.004F) {
+    clearAudioFx();
+    return;
+  }
+
+  // Bass smoothing & kick transient detection (matches Cava.qml + WallFx.qml)
+  m_fxBassSmooth += (bassRaw - m_fxBassSmooth) * std::min(1.0F, dt * 18.0F);
+  const float deltaBass = std::max(0.0F, bassRaw - m_fxPrevBass);
+  m_fxPrevBass = bassRaw;
+  m_fxKick = std::max(deltaBass * 2.2F, m_fxKick * std::exp(-dt * 12.0F));
+
+  m_fxTime = std::fmod(m_fxTime + dt, 3600.0F);
+  m_fxSinceOnset += dt;
+  m_fxBassPeak = std::max({m_fxBassPeak * std::pow(0.5F, dt / 6.0F), m_fxBassSmooth, 0.15F});
+  m_fxKickPeak = std::max({m_fxKickPeak * 0.995F, m_fxKick, 0.05F});
+  const float hit = std::clamp(m_fxKick / m_fxKickPeak, 0.0F, 1.0F);
+
+  if (m_fxKick - m_fxLastKick > 0.03F && m_fxKick > m_fxKickPeak * 0.6F && m_fxSinceOnset > 0.25F) {
+    m_fxSinceOnset = 0.0F;
+    if (cfg.ripple) {
+      m_fxWaveAges[m_fxWaveSlot] = 0.0F;
+      m_fxWaveAmps[m_fxWaveSlot] = (10.0F + hit * 14.0F) * cfg.gain;
+      m_fxWaveSlot = (m_fxWaveSlot + 1) % 4;
+    }
+    if (cfg.hue) {
+      m_fxHueTarget += (0.25F + hit * 0.35F) * cfg.gain;
+    }
+  }
+  m_fxLastKick = m_fxKick;
+
+  for (float& age : m_fxWaveAges) {
+    if (age >= 0.0F) {
+      age += dt;
+      if (age > 1.4F) {
+        age = -1.0F;
+      }
+    }
+  }
+
+  constexpr float kTwoPi = 6.28318530718F;
+  if (cfg.hue) {
+    m_fxHueDrift = std::fmod(m_fxHueDrift + dt * 0.12F * cfg.gain, kTwoPi);
+    m_fxHueKick += (m_fxHueTarget - m_fxHueKick) * std::min(1.0F, dt * 5.0F);
+    if (m_fxHueKick > kTwoPi) {
+      m_fxHueKick -= kTwoPi;
+      m_fxHueTarget -= kTwoPi;
+    }
+  }
+
+  const float gain = cfg.gain;
+  const float fade = m_fxFade;
+  const float swellBass = std::pow(std::min(1.0F, m_fxBassSmooth / m_fxBassPeak), 2.0F);
+
+  // Shake amplitude in pixels -> normalized UV overscan & offset
+  const float shakePx = cfg.shake ? std::min(18.0F, m_fxKick * 16.0F * gain) * fade : 0.0F;
+  const float zoomAmp = cfg.zoom ? std::min(0.08F, m_fxBassSmooth * 0.055F * gain) * fade : 0.0F;
+
+  WallpaperAudioFxParams next{};
+  next.active = true;
+  next.zoom = zoomAmp + (shakePx * 2.0F / 1080.0F);
+  next.shakeX = (shakePx / 1920.0F) * (std::sin(m_fxTime * 47.0F) * 0.6F + std::sin(m_fxTime * 83.0F + 1.3F) * 0.4F);
+  next.shakeY = (shakePx / 1080.0F) * (std::sin(m_fxTime * 53.0F + 2.1F) * 0.6F + std::sin(m_fxTime * 71.0F + 0.4F) * 0.4F);
+  next.blur = cfg.blur ? std::min(14.0F, m_fxKick * 12.0F * gain) * fade : 0.0F;
+  next.pulse = cfg.pulse ? std::pow(std::max(0.0F, hit - 0.3F) / 0.7F, 2.0F) * gain * fade : 0.0F;
+  next.vhs = cfg.vhs ? (0.35F + std::min(1.0F, level * 2.0F) * 0.65F) * gain * fade : 0.0F;
+  next.rgb = cfg.rgb ? (0.6F + swellBass * 2.4F) * gain * fade : 0.0F;
+  next.hue = m_fxHueDrift + m_fxHueKick;
+  next.hueMix = cfg.hue ? fade : 0.0F;
+  next.sat = (0.05F + swellBass * 0.25F) * gain * fade;
+  next.contrast = (0.04F + swellBass * 0.16F) * gain * fade;
+  next.time = m_fxTime;
+  next.centerX = 0.5F;
+  next.centerY = 0.5F;
+  next.rippleAges = m_fxWaveAges;
+  for (std::size_t i = 0; i < 4; ++i) {
+    next.rippleAmps[i] = cfg.ripple ? m_fxWaveAmps[i] * fade : 0.0F;
+  }
+  next.glowStrength = cfg.glow ? std::min(1.0F, m_fxBassSmooth * 0.9F * gain) * fade : 0.0F;
+  next.glowSize = cfg.glowSize;
+  next.glowColor = colorForRole(ColorRole::Primary, 0.35F);
+
+  m_audioFxParams = next;
+  for (auto& inst : m_instances) {
+    if (inst->transitioning || inst->wallpaperNode == nullptr || inst->surface == nullptr) {
+      continue;
+    }
+    inst->wallpaperNode->setAudioFx(m_audioFxParams);
+    inst->surface->requestRedraw();
+  }
+}
+
+void Wallpaper::syncSkwdWallState() {
+  if (m_config == nullptr || m_wayland == nullptr || !m_config->config().wallpaper.audioFx.syncSkwdWall) {
+    return;
+  }
+  std::filesystem::path cacheBase;
+  if (const char* xdgCache = std::getenv("XDG_CACHE_HOME"); xdgCache != nullptr && xdgCache[0] != '\0') {
+    cacheBase = xdgCache;
+  } else if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+    cacheBase = std::filesystem::path(home) / ".cache";
+  } else {
+    return;
+  }
+  const std::filesystem::path statePath = cacheBase / "skwd-wall-v2" / "last-applied.json";
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(statePath, ec) || ec) {
+    return;
+  }
+  const auto mtime = std::filesystem::last_write_time(statePath, ec);
+  if (ec) {
+    return;
+  }
+  const auto mtimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count();
+  if (mtimeNs == m_skwdLastMtimeNs) {
+    return;
+  }
+  m_skwdLastMtimeNs = mtimeNs;
+
+  std::ifstream in(statePath);
+  if (!in.is_open()) {
+    return;
+  }
+  nlohmann::json doc;
+  try {
+    in >> doc;
+  } catch (...) {
+    return;
+  }
+  if (!doc.is_object() || !doc.contains("any") || !doc["any"].is_object()) {
+    return;
+  }
+  const auto& any = doc["any"];
+  const std::string type = any.value("type", std::string{});
+  const std::string path = any.value("path", std::string{});
+
+  const bool isLiveExternal = (type == "video" || type == "scene" || type == "wallpaper_engine");
+  if (isLiveExternal) {
+    m_skwdManagingExternal = true;
+    for (const auto& out : m_wayland->outputs()) {
+      if (!out.connectorName.empty()) {
+        setOutputExternallyManaged(out.connectorName, true);
+      }
+    }
+    syncAudioFxSubscription();
+  } else if (type == "image" && !path.empty()) {
+    if (m_skwdManagingExternal) {
+      m_skwdManagingExternal = false;
+      for (const auto& out : m_wayland->outputs()) {
+        if (!out.connectorName.empty()) {
+          setOutputExternallyManaged(out.connectorName, false);
+        }
+      }
+    }
+    if (resolveWallpaperPath(path).has_value() && path != currentPath()) {
+      applyWallpaperImage(std::nullopt, path);
+    }
+    syncAudioFxSubscription();
   }
 }
 
@@ -501,6 +755,7 @@ void Wallpaper::reload() {
     }
     m_instances.clear();
     m_lastWallpaperConfig = wallpaperConfig;
+    syncAudioFxSubscription();
     return;
   }
 
@@ -514,6 +769,7 @@ void Wallpaper::reload() {
   // to avoid flickering. syncInstances handles monitor override changes
   // (adds/removes instances) without disturbing existing surfaces.
   syncInstances();
+  syncAudioFxSubscription();
 
   // Refresh renderer state on all instances to pick up fill mode / smoothness
   // changes that take effect immediately without a texture reload.
@@ -529,6 +785,7 @@ void Wallpaper::onOutputChange() {
     return;
   }
   syncInstances();
+  syncAudioFxSubscription();
   for (auto& inst : m_instances) {
     refreshTextureCoverage(*inst);
   }
@@ -645,6 +902,7 @@ void Wallpaper::onSecondTick() {
     return;
   }
   m_lastAutomationSecondStamp = secondStamp;
+  syncSkwdWallState();
   runAutomation(secondStamp);
 }
 
@@ -1680,6 +1938,7 @@ void Wallpaper::updateRendererState(WallpaperInstance& instance) {
   );
   wallpaperNode->setFillMode(wpConfig.fillMode);
   wallpaperNode->setFillColor(fillColor);
+  wallpaperNode->setAudioFx(instance.transitioning ? WallpaperAudioFxParams{} : m_audioFxParams);
 
   if (wpConfig.fillMode == WallpaperFillMode::Span && m_wayland != nullptr) {
     wallpaperNode->setSpan(computeWallpaperSpanParams(m_wayland->outputs(), instance.outputName));

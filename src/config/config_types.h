@@ -589,6 +589,24 @@ struct WallpaperAutomationConfig {
   bool operator==(const WallpaperAutomationConfig&) const = default;
 };
 
+struct WallpaperAudioFxConfig {
+  bool enabled = true;
+  bool zoom = true;
+  bool blur = true;
+  bool shake = true;
+  bool glow = true;
+  bool pulse = false;
+  bool ripple = false;
+  bool vhs = false;
+  bool rgb = false;
+  bool hue = false;
+  float gain = 1.0F;
+  float glowSize = 0.28F;
+  bool syncSkwdWall = true;
+
+  bool operator==(const WallpaperAudioFxConfig&) const = default;
+};
+
 struct WallpaperConfig {
   bool enabled = true;
   WallpaperFillMode fillMode = WallpaperFillMode::Crop;
@@ -608,6 +626,7 @@ struct WallpaperConfig {
   std::string directoryDark;   // empty = directory
   bool perMonitorDirectories = false;
   WallpaperAutomationConfig automation;
+  WallpaperAudioFxConfig audioFx;
   std::vector<WallpaperMonitorOverride> monitorOverrides;
 
   bool operator==(const WallpaperConfig&) const = default;

@@ -121,6 +121,25 @@ namespace noctalia::config::schema {
       return s;
     }
 
+    const Schema<WallpaperAudioFxConfig>& wallpaperAudioFxSchema() {
+      static const Schema<WallpaperAudioFxConfig> s = {
+          field(&WallpaperAudioFxConfig::enabled, "enabled"),
+          field(&WallpaperAudioFxConfig::zoom, "zoom"),
+          field(&WallpaperAudioFxConfig::blur, "blur"),
+          field(&WallpaperAudioFxConfig::shake, "shake"),
+          field(&WallpaperAudioFxConfig::glow, "glow"),
+          field(&WallpaperAudioFxConfig::pulse, "pulse"),
+          field(&WallpaperAudioFxConfig::ripple, "ripple"),
+          field(&WallpaperAudioFxConfig::vhs, "vhs"),
+          field(&WallpaperAudioFxConfig::rgb, "rgb"),
+          field(&WallpaperAudioFxConfig::hue, "hue"),
+          field(&WallpaperAudioFxConfig::gain, "gain", Range<float>{0.0F, 3.0F}),
+          field(&WallpaperAudioFxConfig::glowSize, "glow_size", Range<float>{0.05F, 1.0F}),
+          field(&WallpaperAudioFxConfig::syncSkwdWall, "sync_skwd_wall"),
+      };
+      return s;
+    }
+
     const Schema<WallpaperMonitorOverride>& wallpaperMonitorSchema() {
       static const Schema<WallpaperMonitorOverride> s = {
           field(&WallpaperMonitorOverride::match, "match"),
@@ -151,6 +170,7 @@ namespace noctalia::config::schema {
         pathStringField(&WallpaperConfig::directoryDark, "directory_dark"),
         field(&WallpaperConfig::perMonitorDirectories, "per_monitor_directories"),
         subTable(&WallpaperConfig::automation, "automation", wallpaperAutomationSchema()),
+        subTable(&WallpaperConfig::audioFx, "audio_fx", wallpaperAudioFxSchema()),
         namedMap<WallpaperConfig, WallpaperMonitorOverride>(
             &WallpaperConfig::monitorOverrides, "monitor", wallpaperMonitorSchema(),
             [](WallpaperMonitorOverride& o, std::string_view name) { o.match = std::string(name); },
