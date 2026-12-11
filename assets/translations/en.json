@@ -372,6 +372,8 @@
         "unknown-artist": "Unknown artist",
         "unknown-track": "Unknown track"
       },
+      "greeting": "Hello,",
+      "quick-actions": "Show or hide quick actions",
       "select-avatar": "Select Avatar",
       "unknown": "unknown",
       "uptime": "Uptime – {uptime}",
@@ -647,6 +649,10 @@
         "centered": "Centered",
         "change-image": "Change…",
         "circle": "Circle",
+        "analog-face": "Dial face",
+        "face-classic": "Classic",
+        "face-petal": "Petal",
+        "face-orbit": "Orbit",
         "clock-style": "Clock Style",
         "clock-style-analog": "Analog",
         "clock-style-digital": "Digital",
@@ -1799,15 +1805,28 @@
           "random": "Random"
         },
         "transition": {
+          "burn": "Burn",
+          "corrupt": "Corrupt",
           "crt": "CRT",
+          "curl": "Page curl",
+          "datamosh": "Datamosh",
           "diamond": "Diamond",
           "disc": "Disc",
+          "dust": "Dust",
           "fade": "Fade",
+          "glitch": "Glitch",
           "golden": "Golden",
           "honeycomb": "Honeycomb",
+          "kaleido": "Kaleidoscope",
           "melt": "Melt",
           "pixel": "Pixel",
+          "rgb-split": "RGB split",
+          "ripple": "Ripple",
+          "sakura": "Sakura",
+          "signal": "Signal",
           "stripes": "Stripes",
+          "tear": "Tear",
+          "tiles": "Flip tiles",
           "vortex": "Vortex",
           "wipe": "Wipe",
           "zoom": "Zoom"
@@ -2043,6 +2062,13 @@
         "pure-black-dark": {
           "description": "Anchor dark surfaces to true black, preventing banding on OLED panels (dark mode only)",
           "label": "Pure Black"
+        },
+        "shell-look": {
+          "label": "Shell appearance",
+          "description": "Switch the bar layout, panel chrome and Control Center. Configured restores your own layout.",
+          "configured": "My layout",
+          "anserin": "Anserin",
+          "bioma": "Bioma"
         },
         "shell-theme-mode": {
           "description": "Pin Noctalia's own light or dark mode; Follow keeps it in sync with Theme Mode",

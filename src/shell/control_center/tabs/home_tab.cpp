@@ -10,10 +10,12 @@
 #include "dbus/mpris/mpris_art.h"
 #include "dbus/mpris/mpris_service.h"
 #include "i18n/i18n.h"
+#include "net/url_open.h"
 #include "notification/notifications.h"
 #include "render/animation/animation_manager.h"
 #include "render/scene/input_area.h"
 #include "scripting/plugin_id.h"
+#include "shell/control_center/anserin_style.h"
 #include "shell/control_center/shortcut_registry.h"
 #include "shell/dialogs/file_dialog.h"
 #include "shell/panel/panel_button_style.h"
@@ -212,6 +214,7 @@ HomeTab::~HomeTab() {
 std::unique_ptr<Flex> HomeTab::create() {
   const float scale = contentScale();
   const std::string displayName = sessionDisplayName();
+  const bool portraitHome = m_config && m_config->config().theme.shellAppearance == ShellAppearance::Anserin;
 
   auto tab = ui::column({
       .out = &m_rootLayout,
@@ -222,7 +225,7 @@ std::unique_ptr<Flex> HomeTab::create() {
   // --- User card ---
   auto userCard = ui::column({
       .out = &m_userCard,
-      .justify = FlexJustify::Center,
+      .justify = portraitHome ? FlexJustify::SpaceBetween : FlexJustify::Center,
       .fillHeight = true,
       .flexGrow = 1.0F,
       .configure = [scale, opacity = panelCardOpacity()](Flex& card) { applyHomeCardStyle(card, scale, opacity); },
@@ -246,7 +249,8 @@ std::unique_ptr<Flex> HomeTab::create() {
             .fit = ImageFit::Cover,
             .radius = wallpaperRadius,
             .participatesInLayout = false,
-            .configure = [](Image& image) {
+            .configure = [portraitHome](Image& image) {
+              if (portraitHome) image.setAsyncReadyCallback([] { PanelManager::instance().requestRedraw(); });
               image.setZIndex(-1);
               image.setOpacity(0.0F);
             },
@@ -266,7 +270,7 @@ std::unique_ptr<Flex> HomeTab::create() {
     }
   });
 
-  const float avatarSize = homeAvatarSize(scale);
+  const float avatarSize = portraitHome ? 96.0F * scale : homeAvatarSize(scale);
   const bool circularAvatar = m_config == nullptr || m_config->config().shell.circularAvatar;
   m_avatarBorderShown = avatarBorderEnabled(m_config);
   const bool showAvatarBorder = m_avatarBorderShown;
@@ -321,8 +325,9 @@ std::unique_ptr<Flex> HomeTab::create() {
           .padding = 1.0F * scale,
           .width = avatarSize,
           .height = avatarSize,
-          .configure = [showAvatarBorder](Image& image) {
-            applyAvatarChrome(&image, false, showAvatarBorder);
+          .configure = [showAvatarBorder, portraitHome, scale](Image& image) {
+            if (portraitHome) image.setBorder(anserin_style::accent, showAvatarBorder ? 3.0F * scale : 0.0F);
+            else applyAvatarChrome(&image, false, showAvatarBorder);
             image.setHitTestVisible(false);
             image.setAsyncReadyCallback([] { PanelManager::instance().refresh(); });
           },
@@ -335,6 +340,30 @@ std::unique_ptr<Flex> HomeTab::create() {
   const auto configureUserDetailLabel = [scale](Label& label) {
     label.setShadow(colorSpecFromRole(ColorRole::Shadow, 0.36F), 0.0F, 1.0F * scale);
   };
+  if (portraitHome) {
+    userCard->setPadding(28.0F * scale);
+    auto uptime = ui::row({
+        .align = FlexAlign::Center, .gap = 6.0F * scale, .paddingH = 12.0F * scale,
+        .fill = scaleAlpha(anserin_style::base, 0.55F), .radius = 15.0F * scale,
+        .border = scaleAlpha(anserin_style::text, 0.12F), .height = 30.0F * scale,
+    }, ui::glyph({.glyph = "clock", .glyphSize = 12.0F * scale, .color = anserin_style::accent}),
+       ui::label({.out = &m_userUptime, .fontSize = 12.0F * scale, .fontWeight = FontWeight::Bold,
+                  .fontFamily = "monospace", .color = anserin_style::text}));
+    userCard->addChild(ui::row({.align = FlexAlign::Start, .justify = FlexJustify::SpaceBetween, .fillWidth = true},
+                               std::move(avatarArea), std::move(uptime)));
+    userCard->addChild(ui::row({.align = FlexAlign::End, .gap = 12.0F * scale, .fillWidth = true},
+        ui::column({.align = FlexAlign::Stretch, .gap = 2.0F * scale, .clipChildren = true, .flexGrow = 1.0F},
+            ui::label({.text = i18n::tr("control-center.home.greeting"), .fontSize = 16.0F * scale,
+                       .fontFamily = "monospace", .color = anserin_style::muted}),
+            ui::label({.text = sessionUserName(), .fontSize = 60.0F * scale, .fontWeight = FontWeight::Bold,
+                       .fontFamily = "monospace", .color = anserin_style::text,
+                       .maxLines = 1, .ellipsize = TextEllipsize::End})),
+        ui::button({.out = &m_sessionButton, .glyph = "shutdown", .glyphSize = 24.0F * scale,
+                    .variant = ButtonVariant::Primary, .customPalette = anserin_style::button(true),
+                    .tooltip = i18n::tr("control-center.tabs.power"),
+                    .minWidth = 60.0F * scale, .minHeight = 60.0F * scale, .radius = 30.0F * scale,
+                    .onClick = [] { PanelManager::instance().togglePanel("session"); }})));
+  } else {
   auto userRow = ui::row(
       {.align = FlexAlign::Center, .gap = Style::spaceMd * scale}, std::move(avatarArea),
       ui::column(
@@ -392,6 +421,7 @@ std::unique_ptr<Flex> HomeTab::create() {
   m_userCardKeyboardArea =
       addCardOverlay(*m_userCard, openWallpaperPanel, {.keyboardFocus = true, .pointerHitTest = false});
   m_userCardArea = addCardOverlay(*m_userCard, openWallpaperPanel, {.keyboardFocus = false, .pointerHitTest = true});
+  }
 
   tab->addChild(std::move(userCard));
 
@@ -698,6 +728,10 @@ std::unique_ptr<Flex> HomeTab::create() {
   } else {
     m_shortcutsGrid = nullptr;
   }
+  if (portraitHome) {
+    bottomRow->setVisible(false);
+    bottomRow->setParticipatesInLayout(false);
+  }
   tab->addChild(std::move(bottomRow));
 
   return tab;
@@ -705,6 +739,25 @@ std::unique_ptr<Flex> HomeTab::create() {
 
 std::unique_ptr<Flex> HomeTab::createHeaderActions() {
   const float scale = contentScale();
+  if (m_config && m_config->config().theme.shellAppearance == ShellAppearance::Anserin) {
+    return ui::row({.align = FlexAlign::Center, .gap = 4.0F * scale},
+        ui::button({.glyph = "pencil", .variant = ButtonVariant::Ghost,
+                    .customPalette = anserin_style::button(), .tooltip = i18n::tr("internal-apps.settings.display-name"),
+                    .onClick = [] { PanelManager::instance().openSettingsWindow(); }}),
+        ui::button({.glyph = "folder", .variant = ButtonVariant::Ghost,
+                    .customPalette = anserin_style::button(),
+                    .onClick = [] { if (const char* dir = std::getenv("HOME")) net::openFile(dir); }}),
+        ui::button({.glyph = "apps", .variant = ButtonVariant::Ghost,
+                    .customPalette = anserin_style::button(),
+                    .tooltip = i18n::tr("control-center.home.quick-actions"),
+                    .onClick = [this] {
+                      if (!m_bottomRow) return;
+                      const bool show = !m_bottomRow->visible();
+                      m_bottomRow->setParticipatesInLayout(show);
+                      m_bottomRow->setVisible(show);
+                      PanelManager::instance().requestLayout();
+                    }}));
+  }
   auto row = ui::row(
       {.align = FlexAlign::Center, .gap = Style::spaceSm * scale},
       ui::button({
@@ -1088,14 +1141,15 @@ void HomeTab::layoutWallpaperBackground(Renderer& renderer) {
   const float ch = std::max(0.0F, m_userCard->height() - bw * 2.0F);
   const float radius = std::max(0.0F, Style::scaledRadiusXl(contentScale()) - bw);
 
-  const Color surface = colorForRole(ColorRole::Surface);
-  const Color translucentSurface = rgba(surface.r, surface.g, surface.b, surface.a * 0.9F);
-  const Color transparentSurface = rgba(surface.r, surface.g, surface.b, 0.0F);
+  const bool portrait = m_config && m_config->config().theme.shellAppearance == ShellAppearance::Anserin;
+  const Color surface = portrait ? anserin_style::base.fixed : colorForRole(ColorRole::Surface);
+  const auto shade = [surface](float alpha) { return rgba(surface.r, surface.g, surface.b, surface.a * alpha); };
   const ImageScrim scrim{
-      .direction = GradientDirection::Horizontal,
-      .stops =
-          {GradientStop{0.0F, translucentSurface}, GradientStop{0.25F, translucentSurface},
-           GradientStop{0.9F, transparentSurface}, GradientStop{1.0F, transparentSurface}},
+      .direction = portrait ? GradientDirection::Vertical : GradientDirection::Horizontal,
+      .stops = {GradientStop{0.0F, shade(portrait ? 0.15F : 0.9F)},
+                GradientStop{portrait ? 0.55F : 0.25F, shade(portrait ? 0.45F : 0.9F)},
+                GradientStop{portrait ? 1.0F : 0.9F, shade(portrait ? 0.92F : 0.0F)},
+                GradientStop{1.0F, shade(portrait ? 0.92F : 0.0F)}},
       .enabled = true,
   };
 
@@ -1156,6 +1210,18 @@ void HomeTab::syncWallpaperBackground(Renderer& renderer) {
   }
 
   const std::string path = m_wallpaper != nullptr ? m_wallpaper->currentPath() : std::string{};
+  if (m_config && m_config->config().theme.shellAppearance == ShellAppearance::Anserin) {
+    m_wallpaperPlaceholder->setVisible(false);
+    if (path.empty()) {
+      m_wallpaperBg->clear(renderer);
+    } else {
+      m_wallpaperBg->setSourceFile(renderer, path, {.targetSize = 700, .blurRadius = 22.0F * contentScale()});
+    }
+    m_wallpaperBg->setSaturation(0.9F);
+    m_wallpaperBg->setOpacity(1.0F);
+    m_wallpaperBg->setVisible(!path.empty());
+    return;
+  }
   const float renderScale = std::max(1.0F, renderer.renderScale());
   const int targetPx =
       static_cast<int>(std::lround(std::max(m_wallpaperBg->width(), m_wallpaperBg->height()) * renderScale));
@@ -1269,7 +1335,12 @@ void HomeTab::syncHeaderActions() {
 void HomeTab::syncAvatarChrome() {
   m_avatarBorderShown = avatarBorderEnabled(m_config);
   const bool highlighted = m_userAvatarArea != nullptr && (m_userAvatarArea->focused() || m_userAvatarArea->hovered());
-  applyAvatarChrome(m_userAvatar, highlighted, m_avatarBorderShown);
+  if (m_userAvatar && m_config && m_config->config().theme.shellAppearance == ShellAppearance::Anserin) {
+    m_userAvatar->setBorder(highlighted ? anserin_style::text : anserin_style::accent,
+                            m_avatarBorderShown ? 3.0F * contentScale() : 0.0F);
+  } else {
+    applyAvatarChrome(m_userAvatar, highlighted, m_avatarBorderShown);
+  }
   PanelManager::instance().requestRedraw();
 }
 
@@ -1498,7 +1569,8 @@ void HomeTab::sync(Renderer& renderer) {
     const auto uptime = systemUptime();
     const std::string uptimeText =
         uptime.has_value() ? formatDuration(*uptime) : i18n::tr("control-center.home.unknown");
-    m_userUptime->setText(i18n::tr("control-center.home.uptime", "uptime", uptimeText));
+    m_userUptime->setText(m_config && m_config->config().theme.shellAppearance == ShellAppearance::Anserin
+        ? uptimeText : i18n::tr("control-center.home.uptime", "uptime", uptimeText));
   }
   if (m_userVersion != nullptr) {
     m_userVersion->setText(noctaliaVersionLine());

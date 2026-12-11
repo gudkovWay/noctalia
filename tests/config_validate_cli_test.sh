@@ -105,3 +105,42 @@ case "$export_output" in
   *"Config is valid"*) ;;
   *) fail "exported full config did not print success" ;;
 esac
+
+# Changing the shell look is reversible and independent of the user's clock face.
+export XDG_CONFIG_HOME="$export_dir/config" XDG_STATE_HOME="$export_dir/state"
+unset NOCTALIA_CONFIG_HOME NOCTALIA_STATE_HOME
+mkdir -p "$XDG_CONFIG_HOME/noctalia"
+cat > "$XDG_CONFIG_HOME/noctalia/config.toml" <<'TOML'
+[bar.personal]
+position = "bottom"
+thickness = 57
+[desktop_widgets.widget.watch]
+type = "clock"
+output = "HEADLESS-1"
+cx = 200.0
+cy = 150.0
+[desktop_widgets.widget.watch.settings]
+clock_style = "analog"
+analog_face = "petal"
+timezone = "UTC"
+TOML
+for look in configured anserin bioma configured; do
+  printf '[theme]\nshell_appearance = "%s"\n' "$look" > "$XDG_CONFIG_HOME/noctalia/look.toml"
+  "$noctalia_bin" config export full > "$export_dir/look.toml"
+  python3 - "$export_dir/look.toml" "$look" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    config = tomllib.load(f)
+look = sys.argv[2]
+bar = config["bar"]
+if look == "configured":
+    assert bar["personal"]["position"] == "bottom" and bar["personal"]["thickness"] == 57
+else:
+    name = {"anserin": "anserin-band", "bioma": "bioma-membrane"}[look]
+    assert name in bar and "personal" not in bar
+    assert config["shell"]["panel"]["control_center_placement"] == "floating"
+    assert config["shell"]["panel"]["control_center_position"] == ("center_left" if look == "anserin" else "top_right")
+clock = config["desktop_widgets"]["widget"]["watch"]["settings"]
+assert clock["analog_face"] == "petal" and clock["timezone"] == "UTC"
+PY
+done

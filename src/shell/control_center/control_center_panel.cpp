@@ -10,12 +10,15 @@
 #include "render/core/renderer.h"
 #include "render/scene/input_area.h"
 #include "render/scene/node.h"
+#include "shell/bar/widgets/workspaces_widget.h"
+#include "shell/control_center/anserin_style.h"
 #include "shell/control_center/tabs/screen_time_tab.h"
 #include "shell/panel/panel_button_style.h"
 #include "shell/panel/panel_manager.h"
 #include "system/dependency_service.h"
 #include "system/easyeffects_service.h"
 #include "system/screen_time_service.h"
+#include "time/time_format.h"
 #include "ui/builders.h"
 #include "ui/controls/roving_list_nav.h"
 #include "ui/controls/scroll_view.h"
@@ -49,6 +52,7 @@ ControlCenterPanel::ControlCenterPanel(const ControlCenterServices& services) {
   m_hasPowerServices = services.upower != nullptr || services.powerProfiles != nullptr;
   WaylandConnection* wayland = services.platform != nullptr ? &services.platform->wayland() : nullptr;
   m_config = services.config;
+  m_platform = services.platform;
   m_mpris = services.mpris;
   m_notificationManager = services.notifications;
   m_dependencies = services.dependencies;
@@ -78,9 +82,20 @@ ControlCenterPanel::ControlCenterPanel(const ControlCenterServices& services) {
   m_tabHeaderActions.fill(nullptr);
 }
 
+ControlCenterPanel::~ControlCenterPanel() = default;
+
+bool ControlCenterPanel::anserin() const {
+  return m_config && m_config->config().theme.shellAppearance == ShellAppearance::Anserin;
+}
+
+float ControlCenterPanel::preferredHeight() const {
+  return scaled(anserin() ? 613.0F : 520.0F);
+}
+
 float ControlCenterPanel::preferredWidth() const {
   const float fullSize = m_config != nullptr ? static_cast<float>(m_config->config().controlCenter.width)
                                              : static_cast<float>(ControlCenterConfig::kDefaultWidth);
+  if (anserin()) return scaled(fullSize);
   switch (sidebarModeForOpen(pendingOpenContext())) {
   case ControlCenterSidebarMode::Full:
     return fullSize * m_contentScale;
@@ -119,6 +134,36 @@ void ControlCenterPanel::create() {
       .padding = 0.0F,
   });
 
+  const bool edge = anserin();
+  if (edge) {
+    rootLayout->setGap(0);
+    rootLayout->setFill(anserin_style::base);
+    rootLayout->setRadii({0, scaled(14), scaled(14), 0});
+    rootLayout->setPadding(scaled(12), scaled(12), scaled(12), 0);
+    auto strip = ui::column({.align = FlexAlign::Center, .justify = FlexJustify::Center,
+                             .width = 64.0F * scale, .configure = [scale](Flex& rail) {
+                               rail.setPadding(0.0F, 24.0F * scale, 0.0F, 0.0F);
+                             }});
+    if (m_platform) {
+      WorkspacesWidget::Options options;
+      options.showLabels = false;
+      options.showIcons = false;
+      options.focusedColor = anserin_style::accent;
+      options.emptyColor = options.occupiedColor = scaleAlpha(anserin_style::text, 0.25F);
+      options.pillScale = 1.16F;
+      options.activePillSize = 1.6F;
+      m_workspaceStrip = std::make_unique<WorkspacesWidget>(
+          *m_platform, *m_config, PanelManager::instance().attachedPanelOutput(), std::move(options));
+      m_workspaceStrip->setContentScale(scale);
+      m_workspaceStrip->setUpdateCallback([] { PanelManager::instance().refresh(); });
+      m_workspaceStrip->setRedrawCallback([] { PanelManager::instance().requestRedraw(); });
+      m_workspaceStrip->create();
+      strip->addChild(m_workspaceStrip->releaseRoot());
+    }
+    rootLayout->addChild(std::move(strip));
+  }
+
+  std::unique_ptr<Flex> trailingSidebar;
   if (m_showSidebar) {
     auto sidebar = ui::column({
         .out = &m_sidebar,
@@ -127,8 +172,9 @@ void ControlCenterPanel::create() {
         .padding = Style::spaceMd * scale,
         .fillWidth = false,
         .fillHeight = true,
+        .clipChildren = edge,
         .configure = [this, scale](Flex& column) {
-          column.setFill(colorSpecFromRole(ColorRole::SurfaceContainer, panelCardOpacity()));
+          column.setFill(anserin() ? anserin_style::chrome : colorSpecFromRole(ColorRole::SurfaceContainer, panelCardOpacity()));
           column.setStyleRadius(Style::radiusXl, scale);
           if (Style::cardBordersEnabled()) {
             column.setBorder(colorSpecFromRole(ColorRole::OutlineVariant), Style::borderWidth);
@@ -144,7 +190,7 @@ void ControlCenterPanel::create() {
     sidebar->addChild(std::move(sidebarScrollArea));
 
     const std::optional<float> sidebarScrollWidth =
-        m_compact ? std::optional<float>{Style::controlHeightSm * scale} : std::nullopt;
+        m_compact ? std::optional<float>{(edge ? 52.0F : Style::controlHeightSm) * scale} : std::nullopt;
 
     auto sidebarScroll = ui::scrollView({
         .out = &m_sidebarScrollView,
@@ -177,10 +223,11 @@ void ControlCenterPanel::create() {
     } else {
       sidebarNav->setAlign(FlexAlign::Start);
     }
-    sidebarNav->setGap(Style::spaceXs * scale);
+    sidebarNav->setGap((edge ? 5.0F : Style::spaceXs) * scale);
     m_sidebarNav = sidebarNav.get();
 
-    for (const auto& tab : kTabs) {
+    // Keyboard traversal, scroll navigation and slide direction use this same order.
+    for (const auto& tab : sidebarTabs()) {
       const std::size_t idx = tabIndex(tab.id);
       const auto onClick = [this, id = tab.id] {
         selectTab(id, true);
@@ -191,12 +238,13 @@ void ControlCenterPanel::create() {
               .out = &m_tabButtons[idx],
               .text = m_compact ? std::optional<std::string>{} : std::optional<std::string>{i18n::tr(tab.titleKey)},
               .glyph = tab.glyph,
-              .glyphSize = 21.0F * scale,
+              .glyphSize = (edge ? 18.0F : 21.0F) * scale,
               .contentAlign = m_compact ? ButtonContentAlign::Center : ButtonContentAlign::Start,
               .variant = ButtonVariant::Tab,
+              .customPalette = edge ? std::optional{anserin_style::button()} : std::nullopt,
               .tooltip = m_compact ? i18n::tr(tab.titleKey) : std::string{},
-              .minWidth = m_compact ? std::optional<float>{Style::controlHeightSm * scale} : std::optional<float>{},
-              .minHeight = Style::controlHeightSm * scale,
+              .minWidth = m_compact ? std::optional<float>{(edge ? 52.0F : Style::controlHeightSm) * scale} : std::optional<float>{},
+              .minHeight = (edge ? 44.0F : Style::controlHeightSm) * scale,
               .paddingV = Style::spaceXs * scale,
               .paddingH = (m_compact ? Style::spaceXs : Style::spaceSm) * scale,
               .gap = Style::spaceSm * scale,
@@ -222,7 +270,13 @@ void ControlCenterPanel::create() {
       sidebarScroll->content()->addChild(std::move(sidebarNav));
     }
     sidebar->addChild(std::move(sidebarScroll));
-    rootLayout->addChild(std::move(sidebar));
+    if (edge) {
+      sidebar->setPadding(6.0F * scale);
+      sidebar->setRadii({0, 0, scaled(16), scaled(16)});
+      trailingSidebar = std::move(sidebar);
+    } else {
+      rootLayout->addChild(std::move(sidebar));
+    }
   }
 
   auto content = ui::column({
@@ -279,19 +333,32 @@ void ControlCenterPanel::create() {
     }
   }
 
+  if (edge) header->addChild(std::move(headerActions));
   if (Style::closeButtonsEnabled()) {
-    m_contentHeaderActions->addChild(
+    (edge ? header.get() : m_contentHeaderActions)->addChild(
         ui::button({
             .out = &m_closeButton,
             .glyph = "close",
             .onClick = [] { PanelManager::instance().close(); },
-            .configure = [scale](Button& button) { panel_button_style::configureHeaderIconButton(button, scale); },
+            .configure = [edge, scale](Button& button) {
+              panel_button_style::configureHeaderIconButton(button, scale);
+              if (!edge) return;
+              button.setCustomPalette(anserin_style::button(true));
+              button.setMinWidth(18.0F * scale);
+              button.setMaxWidth(18.0F * scale);
+              button.setControlHeight(26.0F * scale);
+              button.setPadding(2.0F * scale);
+              button.setGlyphSize(11.0F * scale);
+              button.setRadius(6.0F * scale);
+              button.setRotation(0.32F);
+              button.setTooltip(i18n::tr("dock.actions.close"));
+            },
         })
     );
   }
-  header->addChild(std::move(headerActions));
+  if (!edge) header->addChild(std::move(headerActions));
 
-  content->addChild(std::move(header));
+  if (!edge) content->addChild(std::move(header));
 
   auto bodies = ui::column({
       .out = &m_tabBodies,
@@ -311,7 +378,35 @@ void ControlCenterPanel::create() {
   }
 
   content->addChild(std::move(bodies));
-  rootLayout->addChild(std::move(content));
+  if (edge) {
+    header->setFill(anserin_style::chrome);
+    header->setPadding(0.0F, 20.0F * scale, 0.0F, 8.0F * scale);
+    header->setRadii({scaled(15), scaled(15), 0, scaled(15)});
+    header->setMinHeight(52.0F * scale);
+    header->addChild(ui::column(
+        {.out = &m_headerClock, .align = FlexAlign::Start, .justify = FlexJustify::Center,
+         .participatesInLayout = false},
+        ui::label({.out = &m_headerTime, .text = formatLocalTime("%H:%M:%S"), .fontSize = 16.0F * scale,
+                   .fontWeight = FontWeight::Bold, .fontFamily = "monospace", .color = anserin_style::accent}),
+        ui::label({.out = &m_headerDate, .text = formatLocalTime("%A, %B %e"), .fontSize = 10.0F * scale,
+                   .fontFamily = "monospace", .color = anserin_style::text})));
+    auto frame = ui::column({.align = FlexAlign::Stretch, .flexGrow = 1.0F});
+    frame->addChild(std::move(header));
+    auto split = ui::row({.align = FlexAlign::Stretch, .gap = 12.0F * scale, .flexGrow = 1.0F});
+    content->setPadding(12.0F * scale, 0.0F, 0.0F, 0.0F);
+    split->addChild(std::move(content));
+    if (trailingSidebar) split->addChild(std::move(trailingSidebar));
+    frame->addChild(std::move(split));
+    rootLayout->addChild(std::move(frame));
+    m_headerTimer.startRepeating(std::chrono::seconds(1), [this] {
+      if (!m_headerClock || !m_headerClock->visible()) return;
+      m_headerTime->setText(formatLocalTime("%H:%M:%S"));
+      m_headerDate->setText(formatLocalTime("%A, %B %e"));
+      PanelManager::instance().requestLayout();
+    });
+  } else {
+    rootLayout->addChild(std::move(content));
+  }
   setRoot(std::move(rootLayout));
 
   if (m_animations != nullptr) {
@@ -330,7 +425,7 @@ void ControlCenterPanel::onPanelCardOpacityChanged(float opacity) {
     }
   }
   if (m_sidebar != nullptr) {
-    m_sidebar->setFill(colorSpecFromRole(ColorRole::SurfaceContainer, opacity));
+    m_sidebar->setFill(anserin() ? anserin_style::chrome : colorSpecFromRole(ColorRole::SurfaceContainer, opacity));
   }
 }
 
@@ -343,6 +438,7 @@ void ControlCenterPanel::doLayout(Renderer& renderer, float width, float height)
     layoutFullSidebarWidth(renderer);
   }
 
+  if (m_workspaceStrip) m_workspaceStrip->layout(renderer, scaled(40), height);
   m_rootLayout->setSize(width, height);
   m_rootLayout->layout(renderer);
 
@@ -362,7 +458,11 @@ void ControlCenterPanel::doLayout(Renderer& renderer, float width, float height)
     m_contentDismissArea->setFrameSize(m_content->width(), m_content->height());
   }
 
-  if (m_contentHeader != nullptr) {
+  if (m_headerClock && m_headerClock->visible()) {
+    m_headerClock->layout(renderer);
+    m_headerClock->setPosition(std::round((m_contentHeader->width() - m_headerClock->width()) * 0.5F),
+                               std::round((m_contentHeader->height() - m_headerClock->height()) * 0.5F));
+  } else if (m_contentHeader && !anserin()) {
     m_contentHeader->setSize(contentInnerWidth, 0.0F);
   }
 
@@ -401,6 +501,7 @@ void ControlCenterPanel::doUpdate(Renderer& renderer) {
   } else {
     syncTabVisibility();
   }
+  if (m_workspaceStrip) m_workspaceStrip->update(renderer);
   const std::size_t activeIdx = tabIndex(m_activeTab);
   if (m_tabs[activeIdx] != nullptr) {
     m_tabs[activeIdx]->update(renderer);
@@ -460,6 +561,11 @@ bool ControlCenterPanel::handleGlobalKey(
 }
 
 void ControlCenterPanel::onClose() {
+  m_headerTimer.stop();
+  m_headerClock = nullptr;
+  m_headerTime = nullptr;
+  m_headerDate = nullptr;
+  m_workspaceStrip.reset();
   if (m_tabTransitionAnimId != 0 && m_animations != nullptr) {
     m_animations->cancel(m_tabTransitionAnimId);
     m_tabTransitionAnimId = 0;
@@ -624,7 +730,10 @@ void ControlCenterPanel::updateTabChrome(TabId tab) {
   }
 
   if (m_contentTitle != nullptr) {
-    m_contentTitle->setVisible(true);
+    const bool homeClock = m_headerClock && tab == TabId::Home;
+    m_contentTitle->setVisible(!homeClock);
+    m_contentTitle->setParticipatesInLayout(!homeClock);
+    if (m_headerClock) m_headerClock->setVisible(homeClock);
   }
   if (m_contentHeaderActions != nullptr) {
     m_contentHeaderActions->setVisible(true);
@@ -690,9 +799,28 @@ void ControlCenterPanel::resetTabContainerTransforms() {
   }
 }
 
+const std::array<ControlCenterPanel::TabMeta, ControlCenterPanel::kTabCount>& ControlCenterPanel::sidebarTabs() const {
+  static constexpr auto edgeTabs = [] {
+    constexpr std::array order{TabId::Home, TabId::System, TabId::Media, TabId::Weather, TabId::Network,
+                               TabId::Calendar, TabId::Monitor, TabId::ScreenTime, TabId::Notifications,
+                               TabId::Audio, TabId::Bluetooth, TabId::Power};
+    static_assert(order.size() == kTabCount);
+    auto result = kTabs;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      result[i] = *std::ranges::find(kTabs, order[i], &TabMeta::id);
+    }
+    result[0].glyph = "user";
+    result[1].glyph = "cpu";
+    result[2].glyph = "music";
+    result[3].glyph = "cloud";
+    return result;
+  }();
+  return anserin() ? edgeTabs : kTabs;
+}
+
 int ControlCenterPanel::visibleTabOrdinal(TabId tab) const {
   int ordinal = 0;
-  for (const auto& meta : kTabs) {
+  for (const auto& meta : sidebarTabs()) {
     if (!isTabShown(meta.id)) {
       continue;
     }
@@ -788,7 +916,7 @@ void ControlCenterPanel::selectAdjacentVisibleTab(int direction) {
   const int targetOrdinal = activeOrdinal + direction;
 
   int ordinal = 0;
-  for (const auto& meta : kTabs) {
+  for (const auto& meta : sidebarTabs()) {
     if (!isTabShown(meta.id)) {
       continue;
     }

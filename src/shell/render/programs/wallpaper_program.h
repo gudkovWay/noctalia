@@ -23,7 +23,7 @@ public:
   void draw(const WallpaperDrawParams& params) const;
 
 private:
-  static constexpr std::size_t kTransitionCount = 12;
+  static constexpr std::size_t kTransitionCount = 25;
 
   struct ProgramData {
     ShaderProgram program;

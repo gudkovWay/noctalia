@@ -256,6 +256,13 @@ namespace desktop_settings {
           {{"digital", "desktop-widgets.editor.settings.clock-style-digital"},
            {"analog", "desktop-widgets.editor.settings.clock-style-analog"}}
       ));
+      auto face = selectSpec("analog_face", "classic", {
+          {"classic", "desktop-widgets.editor.settings.face-classic"},
+          {"petal", "desktop-widgets.editor.settings.face-petal"},
+          {"orbit", "desktop-widgets.editor.settings.face-orbit"},
+      });
+      face.visibleWhen = analogOnly;
+      add(std::move(face));
       auto format = stringSpec("format", "{:%H:%M}");
       format.visibleWhen = digitalOnly;
       add(std::move(format));

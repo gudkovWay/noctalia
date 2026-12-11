@@ -264,6 +264,7 @@ namespace noctalia::config::schema {
 
   const Schema<ThemeConfig>& themeSchema() {
     static const Schema<ThemeConfig> s = {
+        enumField(&ThemeConfig::shellAppearance, "shell_appearance", kShellAppearances),
         enumField(&ThemeConfig::source, "source", kPaletteSources),
         field(&ThemeConfig::builtinPalette, "builtin"),
         field(&ThemeConfig::communityPalette, "community_palette"),

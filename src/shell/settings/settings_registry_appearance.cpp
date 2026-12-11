@@ -77,6 +77,11 @@ namespace settings::registry {
   void addAppearanceSettings(std::vector<SettingEntry>& entries, const Config& cfg, const RegistryEnvironment& env) {
     using i18n::tr;
     entries.push_back(makeEntry(
+        SettingsSection::Appearance, "theme", tr("settings.schema.appearance.shell-look.label"),
+        tr("settings.schema.appearance.shell-look.description"), {"theme", "shell_appearance"},
+        asSegmented(enumSelect(kShellAppearances, cfg.theme.shellAppearance)), "shell layout appearance skin anserin bioma"
+    ));
+    entries.push_back(makeEntry(
         SettingsSection::Appearance, "theme", tr("settings.schema.appearance.theme-mode.label"),
         tr("settings.schema.appearance.theme-mode.description"), {"theme", "mode"},
         asSegmented(enumSelect(kThemeModes, cfg.theme.mode)), "dark light auto colors"

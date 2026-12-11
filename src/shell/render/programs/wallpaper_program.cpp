@@ -2,6 +2,9 @@
 
 #include "render/backend/render_backend.h"
 #include "shell/render/programs/wallpaper_sampling_glsl.h"
+#include "shell/render/programs/wallpaper_transition_fx_a_glsl.h"
+#include "shell/render/programs/wallpaper_transition_fx_b_glsl.h"
+#include "shell/render/programs/wallpaper_transition_fx_c_glsl.h"
 
 #include <stdexcept>
 #include <string>
@@ -503,6 +506,19 @@ void WallpaperProgram::ensureInitialized() {
   initProgram(static_cast<std::size_t>(WallpaperTransition::Golden), kGoldenFragment);
   initProgram(static_cast<std::size_t>(WallpaperTransition::Melt), kMeltFragment);
   initProgram(static_cast<std::size_t>(WallpaperTransition::Crt), kCrtFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Burn), wallpaper_extra::kBurnFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Glitch), wallpaper_extra::kGlitchFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Curl), wallpaper_extra::kCurlFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Tear), wallpaper_extra::kTearFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Ripple), wallpaper_extra::kRippleFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Signal), wallpaper_extra::kSignalFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Dust), wallpaper_extra::kDustFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Kaleido), wallpaper_extra::kKaleidoFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::RgbSplit), wallpaper_extra::kRgbSplitFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Tiles), wallpaper_extra::kTilesFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Sakura), wallpaper_extra::kSakuraFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Datamosh), wallpaper_extra::kDatamoshFragment);
+  initProgram(static_cast<std::size_t>(WallpaperTransition::Corrupt), wallpaper_extra::kCorruptFragment);
 }
 
 void WallpaperProgram::destroy() {

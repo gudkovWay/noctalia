@@ -119,6 +119,27 @@ namespace {
     case WallpaperTransition::Melt:
       params.angle = randomFloat(0.0F, 360.0F);
       break;
+    case WallpaperTransition::Burn:
+    case WallpaperTransition::Dust:
+    case WallpaperTransition::Kaleido:
+    case WallpaperTransition::RgbSplit:
+    case WallpaperTransition::Tiles:
+    case WallpaperTransition::Sakura:
+    case WallpaperTransition::Datamosh:
+      params.centerX = randomFloat(0.2F, 0.8F);
+      params.centerY = randomFloat(0.2F, 0.8F);
+      break;
+    case WallpaperTransition::Ripple:
+      params.centerX = randomFloat(0.25F, 0.75F);
+      params.centerY = randomFloat(0.25F, 0.75F);
+      break;
+    case WallpaperTransition::Curl:
+    case WallpaperTransition::Tear:
+      params.direction = std::floor(randomFloat(0.0F, 4.0F));
+      break;
+    case WallpaperTransition::Glitch:
+    case WallpaperTransition::Signal:
+    case WallpaperTransition::Corrupt:
     case WallpaperTransition::Crt:
     case WallpaperTransition::Fade:
     default:

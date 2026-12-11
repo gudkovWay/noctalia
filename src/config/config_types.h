@@ -531,6 +531,21 @@ enum class WallpaperTransition : std::uint8_t {
   Golden = 9,
   Melt = 10,
   Crt = 11,
+  // Ported from quickshell-dots (wallswap.frag). Appended after Crt so every
+  // persisted transition value and shader index keeps its meaning.
+  Burn = 12,
+  Glitch = 13,
+  Curl = 14,
+  Tear = 15,
+  Ripple = 16,
+  Signal = 17,
+  Dust = 18,
+  Kaleido = 19,
+  RgbSplit = 20,
+  Tiles = 21,
+  Sakura = 22,
+  Datamosh = 23,
+  Corrupt = 24,
 };
 
 enum class LockscreenTransition : std::uint8_t {
@@ -1024,15 +1039,28 @@ constexpr EnumOption<WallpaperAutomationConfig::Order> kWallpaperAutomationOrder
 };
 
 constexpr EnumOption<WallpaperTransition> kWallpaperTransitions[] = {
+    {WallpaperTransition::Burn, "burn", "settings.options.wallpaper.transition.burn"},
+    {WallpaperTransition::Corrupt, "corrupt", "settings.options.wallpaper.transition.corrupt"},
     {WallpaperTransition::Crt, "crt", "settings.options.wallpaper.transition.crt"},
+    {WallpaperTransition::Curl, "curl", "settings.options.wallpaper.transition.curl"},
+    {WallpaperTransition::Datamosh, "datamosh", "settings.options.wallpaper.transition.datamosh"},
     {WallpaperTransition::Diamond, "diamond", "settings.options.wallpaper.transition.diamond"},
     {WallpaperTransition::Disc, "disc", "settings.options.wallpaper.transition.disc"},
+    {WallpaperTransition::Dust, "dust", "settings.options.wallpaper.transition.dust"},
     {WallpaperTransition::Fade, "fade", "settings.options.wallpaper.transition.fade"},
+    {WallpaperTransition::Glitch, "glitch", "settings.options.wallpaper.transition.glitch"},
     {WallpaperTransition::Golden, "golden", "settings.options.wallpaper.transition.golden"},
     {WallpaperTransition::Honeycomb, "honeycomb", "settings.options.wallpaper.transition.honeycomb"},
+    {WallpaperTransition::Kaleido, "kaleido", "settings.options.wallpaper.transition.kaleido"},
     {WallpaperTransition::Melt, "melt", "settings.options.wallpaper.transition.melt"},
     {WallpaperTransition::Pixel, "pixel", "settings.options.wallpaper.transition.pixel"},
+    {WallpaperTransition::RgbSplit, "rgb_split", "settings.options.wallpaper.transition.rgb-split"},
+    {WallpaperTransition::Ripple, "ripple", "settings.options.wallpaper.transition.ripple"},
+    {WallpaperTransition::Sakura, "sakura", "settings.options.wallpaper.transition.sakura"},
+    {WallpaperTransition::Signal, "signal", "settings.options.wallpaper.transition.signal"},
     {WallpaperTransition::Stripes, "stripes", "settings.options.wallpaper.transition.stripes"},
+    {WallpaperTransition::Tear, "tear", "settings.options.wallpaper.transition.tear"},
+    {WallpaperTransition::Tiles, "tiles", "settings.options.wallpaper.transition.tiles"},
     {WallpaperTransition::Vortex, "vortex", "settings.options.wallpaper.transition.vortex"},
     {WallpaperTransition::Wipe, "wipe", "settings.options.wallpaper.transition.wipe"},
     {WallpaperTransition::Zoom, "zoom", "settings.options.wallpaper.transition.zoom"},
@@ -1726,6 +1754,14 @@ struct HooksConfig {
 
 std::string_view hookKindKey(HookKind kind);
 
+enum class ShellAppearance : std::uint8_t { Configured, Anserin, Bioma };
+
+constexpr EnumOption<ShellAppearance> kShellAppearances[] = {
+    {ShellAppearance::Configured, "configured", "settings.schema.appearance.shell-look.configured"},
+    {ShellAppearance::Anserin, "anserin", "settings.schema.appearance.shell-look.anserin"},
+    {ShellAppearance::Bioma, "bioma", "settings.schema.appearance.shell-look.bioma"},
+};
+
 enum class PaletteSource : std::uint8_t {
   Builtin = 0,
   Wallpaper = 1,
@@ -1863,6 +1899,7 @@ struct ThemeConfig {
     bool operator==(const TemplatesConfig&) const = default;
   };
 
+  ShellAppearance shellAppearance = ShellAppearance::Configured;
   PaletteSource source = PaletteSource::Builtin;
   std::string builtinPalette = "Noctalia";
   std::string communityPalette = "Oxocarbon";

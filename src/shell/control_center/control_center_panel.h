@@ -29,6 +29,7 @@ class BluetoothService;
 class BrightnessService;
 class Button;
 class CompositorPlatform;
+class WorkspacesWidget;
 class ConfigService;
 class DependencyService;
 class EasyEffectsService;
@@ -69,6 +70,7 @@ class ThumbnailService;
 class ControlCenterPanel : public Panel {
 public:
   explicit ControlCenterPanel(const ControlCenterServices& services);
+  ~ControlCenterPanel() override;
 
   // Tabs the user may hide from the Settings GUI (every tab except Home).
   // Keys match the [control_center] hidden_tabs entries.
@@ -97,7 +99,8 @@ public:
   bool deferExternalRefresh() const override;
   bool deferPointerRelayout() const override;
   float preferredWidth() const override;
-  float preferredHeight() const override { return scaled(520.0F); }
+  float preferredHeight() const override;
+  bool hasDecoration() const override { return !anserin(); }
   PanelPlacement panelPlacement() const noexcept override;
   bool showsSidebar() const noexcept { return m_showSidebar; }
 
@@ -144,6 +147,7 @@ private:
       {TabId::Notifications, "notifications", "control-center.tabs.notifications", "bell"},
       {TabId::ScreenTime, "screen-time", "control-center.tabs.screen-time", "hourglass"},
   }};
+  const std::array<TabMeta, kTabCount>& sidebarTabs() const;
 
   void selectTab(TabId tab, bool animated = false);
   void selectAdjacentVisibleTab(int direction);
@@ -176,6 +180,13 @@ private:
   std::array<std::unique_ptr<Tab>, kTabCount> m_tabs;
 
   // Panel UI structure (rebuilt each create(), nulled in onClose())
+  bool anserin() const;
+  CompositorPlatform* m_platform = nullptr;
+  std::unique_ptr<WorkspacesWidget> m_workspaceStrip;
+  Flex* m_headerClock = nullptr;
+  Label* m_headerTime = nullptr;
+  Label* m_headerDate = nullptr;
+  Timer m_headerTimer;
   Flex* m_rootLayout = nullptr;
   Flex* m_sidebar = nullptr;
   ScrollView* m_sidebarScrollView = nullptr;

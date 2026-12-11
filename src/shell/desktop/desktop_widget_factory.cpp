@@ -216,6 +216,7 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
         styleSetting == "analog" ? DesktopClockWidget::Style::Analog : DesktopClockWidget::Style::Digital;
     auto widget = std::make_unique<DesktopClockWidget>(DesktopClockWidget::Options{
         .style = style,
+        .face = getStringSetting(settings, "analog_face", "classic"),
         .format = getStringSetting(settings, "format", "{:%H:%M}"),
         .color = getColorSpecSetting(settings, "color", colorSpecFromRole(ColorRole::OnSurface)),
         .shadow = getBoolSetting(settings, "shadow", true),

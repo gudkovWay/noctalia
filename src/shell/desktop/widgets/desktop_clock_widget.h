@@ -7,8 +7,10 @@
 #include <string>
 
 class Label;
+class LumenClockFace;
 class Node;
 class RectNode;
+class RingNode;
 
 class DesktopClockWidget : public DesktopWidget {
 public:
@@ -19,6 +21,7 @@ public:
 
   struct Options {
     Style style = Style::Digital;
+    std::string face = "classic";
     std::string format;
     ColorSpec color = colorSpecFromRole(ColorRole::OnSurface);
     bool shadow = true;
@@ -32,6 +35,8 @@ public:
 
   void create() override;
   bool wantsSecondTicks() const override;
+  bool needsFrameTick() const override;
+  void onFrameTick(float deltaMs, Renderer& renderer) override;
   bool applySetting(
       const std::string& key, const WidgetSettingValue& value,
       const std::unordered_map<std::string, WidgetSettingValue>& allSettings, Renderer& renderer
@@ -58,6 +63,11 @@ private:
   static Style styleFromSetting(std::string_view value);
 
   Style m_style;
+  std::string m_faceName;
+  LumenClockFace* m_lumen = nullptr;
+  std::int64_t m_lastFrameSlot = -1;
+  std::int64_t m_epochSecond = -1;
+  RingNode* m_orbit = nullptr;
   std::string m_format;
   ColorSpec m_color;
   Signal<>::ScopedConnection m_paletteConn;

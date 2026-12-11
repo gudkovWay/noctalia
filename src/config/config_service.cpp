@@ -60,6 +60,48 @@ namespace {
 
   constexpr Logger kLog("config");
 
+  // Project onto the resolved copy only; never serialize a look into the user's bar overrides.
+  void applyShellAppearance(Config& cfg) {
+    const auto look = cfg.theme.shellAppearance;
+    if (look == ShellAppearance::Configured) return;
+    const bool islands = look == ShellAppearance::Bioma;
+    cfg.shell.cornerRadiusScale = islands ? 1.65F : 1.15F;
+    cfg.shell.cardBorders = islands;
+    cfg.shell.buttonBorders = false;
+    cfg.shell.panel.borders = islands;
+    cfg.shell.panel.listItemBackground = !islands;
+    cfg.shell.panel.controlCenterPlacement = PanelPlacement::Floating;
+    cfg.shell.panel.controlCenterPosition = islands ? "top_right" : "center_left";
+    cfg.shell.panel.openNearClickControlCenter = islands;
+    cfg.controlCenter.sidebarMode = ControlCenterSidebarMode::Compact;
+    cfg.controlCenter.sidebarSectionMode = islands ? ControlCenterSidebarMode::None : ControlCenterSidebarMode::Compact;
+    cfg.controlCenter.width = islands ? 630 : 717;
+    BarConfig bar;
+    bar.name = islands ? "bioma-membrane" : "anserin-band";
+    bar.thickness = islands ? 40 : 46;
+    bar.marginEnds = LengthSpec::fromPixels(12);
+    bar.marginEdge = 8;
+    bar.concaveEdgeCorners = false;
+    bar.backgroundOpacity = islands ? 0.0F : 0.92F;
+    bar.compositorBlur = !islands;
+    bar.shadow = false;
+    bar.widgetCapsuleDefault = islands;
+    bar.startWidgets = {"launcher", "workspaces", "active_window"};
+    bar.centerWidgets = {"clock"};
+    bar.endWidgets = {"media", "tray", "notifications", "network", "volume", "control-center", "session"};
+    if (islands) {
+      bar.startWidgets = {"group:workspace"};
+      bar.endWidgets = {"media", "group:signals"};
+      bar.widgetCapsuleGroups = {
+          {.id = "workspace", .members = {"launcher", "workspaces"}},
+          {.id = "signals", .members = {"tray", "notifications", "network", "volume", "control-center", "session"}},
+      };
+    }
+    cfg.bars.clear();
+    cfg.shell.panelAnchorBar = bar.name;
+    cfg.bars.push_back(std::move(bar));
+  }
+
   struct ConfigSetArgs {
     std::string_view path;
     std::string_view value;
@@ -933,6 +975,7 @@ std::string ConfigService::buildEffectiveConfigFromSources(
   } else {
     try {
       parseConfigTable(normalized, config, false, false);
+      applyShellAppearance(config);
     } catch (const std::exception& e) {
       if (error != nullptr) {
         *error = e.what();
@@ -1749,6 +1792,7 @@ void ConfigService::loadAll() {
     try {
       parseConfigTable(merged, nextConfig, true, false);
       restoreInvalidComponents(nextConfig, m_config, diagnostics);
+      applyShellAppearance(nextConfig);
     } catch (const std::exception& e) {
       semanticError = ConfigProblem{{}, e.what()};
       kLog.warn("config parse error: {}", e.what());
